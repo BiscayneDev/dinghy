@@ -359,5 +359,22 @@ describe('webhook scoping', () => {
         await applyDockEvent(s.deps, { event_id: 'u1', type: 'run.update', link_ref: link.link_ref, workspace_id: 'ws1', data: { agent_name: 'Vic', text: 'Sales are up 4%.' } })
         expect(s.sent.at(-1)?.text).toBe('Vic: Sales are up 4%.')
     })
+
+    it('delivers the live GitHub PR URL in summary_text when approving a staged Builder PR', async () => {
+        const s = setup({
+            [DECIDE]: () => ({
+                status: 200,
+                json: {
+                    status: 'approved',
+                    artifact_url: 'https://github.com/BiscayneDev/dock/pull/142',
+                    summary_text: 'Approved. Draft PR #142 opened in BiscayneDev/dock: https://github.com/BiscayneDev/dock/pull/142',
+                },
+            }),
+        })
+        const link = await pairA(s)
+        await applyDockEvent(s.deps, approvalEvent(s, link.link_ref, { id: 'ap_pr_142', label: 'Draft PR · BiscayneDev/dock', hash: 'a'.repeat(64) }))
+        await handleDockInbound(s.deps, 'chatA', 'Y')
+        expect(s.sent.at(-1)?.text).toBe('Approved. Draft PR #142 opened in BiscayneDev/dock: https://github.com/BiscayneDev/dock/pull/142')
+    })
 })
 

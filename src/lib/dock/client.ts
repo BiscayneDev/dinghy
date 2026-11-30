@@ -84,7 +84,7 @@ export const dockApi = {
         expectedDetailsHash: string,
         f?: typeof fetch
     ) =>
-        dockRequest<{ status: string }>(
+        dockRequest<{ status: string; artifact_url?: string | null; summary_text?: string | null }>(
             baseUrl,
             `/api/connector/approvals/${encodeURIComponent(approvalId)}/decision`,
             { decision, expected_details_hash: expectedDetailsHash },

@@ -334,7 +334,11 @@ async function decideApproval(
     const res = await dockApi.decideApproval(link.dock_base_url, token, approvalId, decision, row.details_hash, deps.fetchImpl)
     if (res.ok) {
         await deps.store.transitionApproval(approvalId, ['decision_queued'], { status: decision === 'approve' ? 'approved' : 'rejected', decision, resolved: true })
-        await deps.send(chatGuid, decision === 'approve' ? `Approved. ${row.label} is going through.` : `Rejected. ${row.label} is cancelled.`)
+        const customSummary = typeof res.data.summary_text === 'string' && res.data.summary_text.trim() ? res.data.summary_text.trim().slice(0, 500) : null
+        await deps.send(
+            chatGuid,
+            customSummary ?? (decision === 'approve' ? `Approved. ${row.label} is going through.` : `Rejected. ${row.label} is cancelled.`)
+        )
         return
     }
     if (res.kind === 'unreachable') {
@@ -569,7 +573,11 @@ async function sendQueued(deps: DockDeps, row: DockQueueRow, now: number): Promi
             resolved: true,
         })
         await deps.store.updateQueueRow(row.id, { status: 'sent', sent_at: new Date(now).toISOString(), locked_until: null })
-        await deps.send(row.chat_guid, decision === 'approve' ? `Approved. ${approval?.label ?? 'It'} is going through.` : `Rejected. ${approval?.label ?? 'It'} is cancelled.`)
+        const customSummary = typeof res.data.summary_text === 'string' && res.data.summary_text.trim() ? res.data.summary_text.trim().slice(0, 500) : null
+        await deps.send(
+            row.chat_guid,
+            customSummary ?? (decision === 'approve' ? `Approved. ${approval?.label ?? 'It'} is going through.` : `Rejected. ${approval?.label ?? 'It'} is cancelled.`)
+        )
         return true
     }
     if (res.kind === 'unreachable') return retryLater(deps, row, now, 'unreachable')
