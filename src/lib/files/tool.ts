@@ -186,8 +186,13 @@ export function fileToolsFor(redo?: { opId: string; googleDerived: boolean }): F
     const createFile: Tool = {
         name: 'create_file',
         description:
-            'Make a polished document for the user: briefs, memos, schedules, notes, checklists, summaries, comparison tables. ' +
-            'Write the body in Markdown (## headings, - lists, | tables |, > callouts). A list item starting with a time like "09:00" becomes a schedule row. ' +
+            'Make a polished interactive page or document for the user: travel itineraries, bachelor-party/offsite plans, investor/research briefs, option comparisons, live-editable cost splits, checklists, summaries, schedules. ' +
+            'Write the body in Markdown (## headings, - lists, | tables |, > callouts) plus Dinghy generative UI blocks when they fit: ' +
+            ':::stay ("Hotel | price/night | rating | area | the catch | | https://link"), :::route ("From | To | mode | time | detail | https://directions"), ' +
+            ':::places ("Name | open/closed/unknown | status | distance | address | hours | lat,lon | https://site | phone"), ' +
+            ':::calc ("split | total | Name, Name x2..." or "tip | bill | pct | people" — renders live-editable math on the page), ' +
+            ':::countdown ("Event | YYYY-MM-DD | milestone; milestone"), :::chart, :::options ("Name | price | why | catch"), :::facts, :::cost, :::heads-up, and :::pages interactive components (comparison/filter/checklist/map). ' +
+            'A list item starting with a time like "09:00" becomes a schedule row. ' +
             'Use source bindings ({{source:src1.url}}, {{source:src1.title}}) for researched facts and links from this turn source_records. ' +
             'By default it becomes a file link (a here.now page with a pdf download on it) that opens with one tap, no code; the link is sent right after your reply. ' +
             'Set attach=true only when they want the file itself in the chat (a pdf to print or forward as a file). docx (to edit in Word), csv and md always arrive as attachments. ' +
@@ -196,10 +201,10 @@ export function fileToolsFor(redo?: { opId: string; googleDerived: boolean }): F
         inputSchema: {
             type: 'object',
             properties: {
-                title: { type: 'string', description: 'Document title, e.g. "Series Seed Investor Memo"' },
-                kind: { type: 'string', enum: ['file'], description: 'Document kind (file).' },
-                subtitle: { type: 'string', description: 'Optional one-line subtitle: who, when, context' },
-                body: { type: 'string', description: 'The document body in Markdown. For interactive own-web Pages use :::pages then JSON {version:1,components:[{id,type,title,rows:[{id,label,detail}]}]} then :::. Types comparison/filter/checklist/map (map requires source-supported lat/lon; no guessed indoor route). For researched facts use {{source:src1.title}}, {{source:src1.url}}, {{source:src1.published_date}} or literal {{source:src1.content:START:END}} excerpts from this turn source_records. Never invent IDs; missing fields stay unknown.' },
+                title: { type: 'string', description: 'Document title, e.g. "Austin Bachelor Weekend" or "Series Seed Investor Memo"' },
+                kind: { type: 'string', enum: ['file', 'itinerary'], description: 'Use itinerary for trip plans, bachelor/group weekends, offsites or day-by-day schedules; otherwise file.' },
+                subtitle: { type: 'string', description: 'Optional one-line subtitle: who, when, where or context' },
+                body: { type: 'string', description: 'The document body in Markdown + optional :::stay, :::route, :::places, :::calc, :::countdown, :::options, :::sources, or interactive :::pages JSON {version:1,components:[{id,type,title,rows:[{id,label,detail}]}]} then :::. Types comparison/filter/checklist/map (map requires source-supported lat/lon; no guessed indoor route). For researched facts use {{source:src1.title}}, {{source:src1.url}}, {{source:src1.published_date}} or literal {{source:src1.content:START:END}} excerpts from this turn source_records. Never invent IDs; missing fields stay unknown.' },
                 format: { type: 'string', enum: FORMATS, description: 'pdf (default), docx, html, csv or md' },
                 attach: { type: 'boolean', description: 'Send the file itself as an attachment instead of a private file link. Only when asked for the file.' },
             },

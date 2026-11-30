@@ -1,24 +1,32 @@
-import { parsePageSpec } from '@/lib/pages/runtime'
+import { generatedPage, parsePageSpec } from '@/lib/pages/runtime'
 import { mapArtifactTurn, mapPageError } from './map-artifact'
 import { weeklyListRequest, weeklyPageError } from './weekly-standard'
 
 type Line = { role: string; content: string }
-export type DeliverableKind = 'map' | 'comparison' | 'list' | 'note'
+export type DeliverableKind = 'itinerary' | 'map' | 'comparison' | 'list' | 'note'
 export type DeliverableContract = { kind: DeliverableKind; request: string }
 export type DeliverableState = 'completed' | 'unfulfilled'
 
-const artifact = /\b(?:make|create|build|prepare|write|put together|send|give|show)\b/i
+const artifact = /\b(?:make|create|build|prepare|write|put together|plan|send|give|show|organize)\b/i
+const itineraryAsk =
+    /\b(?:itinerar(?:y|ies)|day-by-day|travel plan|trip plan|weekend trip|bachelor(?:ette)? party|founder offsite|team offsite|retreat plan|weekend getaway)\b/i
 
 function classify(request: string): DeliverableContract | null {
     let kind: DeliverableKind | null = null
-    if (/\bcompare\b/i.test(request) || (artifact.test(request) && /\b(?:comparison|versus|vs\.?)\b/i.test(request))) kind = 'comparison'
-    else if ((artifact.test(request) && /\b(?:list|checklist)\b/i.test(request)) || /\b(?:top|best|popular|trending)\s+\d+\b/i.test(request) || weeklyListRequest(request)) kind = 'list'
-    else if (artifact.test(request) && /\b(?:note|notes|document|page|file|pdf|memo|brief)\b/i.test(request)) kind = 'note'
+    if (!/\bwhat is an? itinerary\b/i.test(request) && (itineraryAsk.test(request) || (artifact.test(request) && /\b(?:trip|offsite|getaway|vacation|weekend in)\b/i.test(request)))) {
+        kind = 'itinerary'
+    } else if (/\bcompare\b/i.test(request) || (artifact.test(request) && /\b(?:comparison|versus|vs\.?)\b/i.test(request))) {
+        kind = 'comparison'
+    } else if ((artifact.test(request) && /\b(?:list|checklist)\b/i.test(request)) || /\b(?:top|best|popular|trending)\s+\d+\b/i.test(request) || weeklyListRequest(request)) {
+        kind = 'list'
+    } else if (artifact.test(request) && /\b(?:note|notes|document|page|file|pdf|memo|brief)\b/i.test(request)) {
+        kind = 'note'
+    }
     return kind ? { kind, request } : null
 }
 
 export function deliverableCancelled(text: string): boolean {
-    return /\b(?:don't|do not|no need to)\s+(?:make|create|send)|\b(?:just|only)\s+(?:answer|text)|\b(?:cancel|never mind)\b/i.test(text)
+    return /\b(?:don't|do not|no need to)\s+(?:make|create|send|plan)|\b(?:just|only)\s+(?:answer|text)|\b(?:cancel|never mind)\b/i.test(text)
 }
 
 export function selectDeliverable(history: Line[]): DeliverableContract | null {
@@ -37,6 +45,8 @@ export function selectDeliverable(history: Line[]): DeliverableContract | null {
 
 export function contractNote(c: DeliverableContract): string {
     const shape = {
+        itinerary:
+            'A rich, structured trip/event/bachelor-party/offsite plan using kind="itinerary". Organize by day headings (## Friday / ## Day 1) or :::route legs, include vetted lodging/venue blocks (:::stay, :::places or :::options with real catches), add :::calc ("split | total | Name, Name...") when group cost-splitting helps, and add interactive :::pages (checklist/filter/comparison) when useful. Never invent venues, prices, hours or addresses; bind researched facts via source_records.',
         map: 'A source-linked locator, not a generic list; follow the map evidence and uncertainty rules.',
         comparison: 'At least two named options in a markdown table or :::options block, with the differences and catches visible.',
         list: 'A real numbered/bulleted list, checklist or structured option rows, not a prose announcement.',
@@ -61,12 +71,28 @@ function listRows(body: string): boolean {
     return /(?:^|\n)\s*(?:[-*] |\d+[.)] )\S/.test(body)
 }
 
+function itineraryStructured(body: string): boolean {
+    if (/(?:^|\n)\s*#{2,3}\s+(?:day\s*\d+|mon|tue|wed|thu|fri|sat|sun|morning|afternoon|evening)/i.test(body)) return true
+    if (/(?:^|\n)\s*(?:[-*]\s*)?\d{1,2}:\d{2}\b/.test(body)) return true
+    if (blockRows(body, 'route|stay|places|options|calc') >= 1) return true
+    if (componentRows(body, ['checklist', 'filter', 'comparison', 'map']) >= 1) return true
+    const raw = body.match(/^:::pages[^\S\r\n]*\r?\n([\s\S]*?)\r?\n:::/m)?.[1]
+    if (raw && generatedPage(raw) !== null) return true
+    return false
+}
+
 export function deliverablePageError(c: DeliverableContract | null, input: unknown, urls: string[]): string | null {
     if (!c) return null
     const i = input as { body?: unknown; title?: unknown }
     const body = typeof i?.body === 'string' ? i.body.trim() : ''
-    if (!body || /^(?:here you go\.?|done\.?|i (?:made|created) (?:the|a) (?:file|page|document)\.?)$/i.test(body)) {
+    if (!body || /^(?:here you go\.?|done\.?|i (?:made|created) (?:the|a) (?:file|page|document|itinerary)\.?)$/i.test(body)) {
         return 'The requested deliverable needs its actual body, not a completion announcement.'
+    }
+    if (c.kind === 'itinerary') {
+        if (!itineraryStructured(body)) {
+            return 'Itinerary contract: organize with day headings (e.g. ## Day 1 / ## Friday), timed schedule rows, or structured :::stay / :::route / :::places / :::options blocks — not a generic paragraph.'
+        }
+        return weeklyPageError(input, c.request, urls)
     }
     if (c.kind === 'map') {
         const evidenceError = mapPageError(input, urls)
@@ -97,7 +123,7 @@ export function deliverableOutcome(c: DeliverableContract | null, completed: boo
 export function truthfulDeliverableReply(reply: string, c: DeliverableContract | null, completed: boolean): string {
     if (!c || completed) return reply
     const clean = reply.replace(/\[\s*(?:sent )?file:[^\]]*\]/gi, '').trim()
-    if (/\b(?:I(?:'ve| have)?|we(?:'ve| have)?)\s+(?:compiled|created|made|prepared|updated|put together)\b[\s\S]*\b(?:document|file|page|pdf|map)\b/i.test(clean) || !clean || clean === '(no response)') {
+    if (/\b(?:I(?:'ve| have)?|we(?:'ve| have)?)\s+(?:compiled|created|made|prepared|updated|put together)\b[\s\S]*\b(?:document|file|page|pdf|map|itinerary|plan)\b/i.test(clean) || !clean || clean === '(no response)') {
         return `The ${c.kind === 'map' ? 'locator' : c.kind} wasn't completed. There is no new file to send.`
     }
     return `${clean}\n\nThe ${c.kind === 'map' ? 'locator' : c.kind} wasn't completed; no new file was created.`
