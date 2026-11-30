@@ -9,6 +9,7 @@ import styles from './profile.module.css'
 import ProfilePanels from '@/components/profile/ProfilePanels'
 import ConnectionsPanel from '@/components/profile/ConnectionsPanel'
 import { listConnections } from '@/lib/profile/connections'
+import { loadLinkedDockForChat } from '@/lib/dock/tool'
 
 export const metadata: Metadata = {
   title: 'Your profile · Dinghy',
@@ -17,13 +18,13 @@ export const metadata: Metadata = {
 
 export const dynamic = 'force-dynamic'
 
-/** What Dinghy can reach. Read-only everywhere from iMessage today. */
+/** Connected founder integrations managed from getdinghy.sh/profile or one-tap chat links. */
 const ACCOUNTS: Array<{ provider: string; name: string; desc: string; auth: string }> = [
-  { provider: 'google', name: 'Google', desc: 'Gmail and Calendar', auth: '/api/integrations/google/auth' },
-  { provider: 'paybox', name: 'PayBox', desc: 'Wallet balances (read-only)', auth: '/api/integrations/paybox/auth' },
-  { provider: 'github', name: 'GitHub', desc: 'Repos, issues and pull requests', auth: '/api/integrations/github/auth' },
-  { provider: 'oura', name: 'Oura', desc: 'Sleep, readiness and activity', auth: '/api/integrations/oura/auth' },
-  { provider: 'whoop', name: 'WHOOP', desc: 'Recovery, sleep and strain', auth: '/api/integrations/whoop/auth' },
+  { provider: 'google', name: 'Google', desc: 'Gmail & Calendar (Y-confirmed sends and invites)', auth: '/api/integrations/google/auth' },
+  { provider: 'paybox', name: 'PayBox', desc: 'Wallet balances, USDC on-ramp & passkey approvals', auth: '/api/integrations/paybox/auth' },
+  { provider: 'github', name: 'GitHub', desc: 'Repos, PRs, CI checks & Y-confirmed issue/merge actions', auth: '/api/integrations/github/auth' },
+  { provider: 'oura', name: 'Oura', desc: 'Sleep, readiness & morning recovery signal', auth: '/api/integrations/oura/auth' },
+  { provider: 'whoop', name: 'WHOOP', desc: 'Recovery, sleep & strain signal', auth: '/api/integrations/whoop/auth' },
 ]
 
 function formatPhone(p: string | null): string | null {
@@ -57,8 +58,19 @@ export default async function ProfilePage({
   const chatGuid = (identity?.chat_guid as string | undefined) ?? null
   const phone = formatPhone((identity?.handle as string | undefined) ?? null)
 
-  const { data: assigned } = phone ? await supabase.from('waitlist')
-    .select('dinghy_line').eq('phone', identity?.handle as string).in('status', ['invited', 'active']).not('dinghy_line', 'is', null).limit(1).maybeSingle() : { data: null }
+  const [{ data: assigned }, dockLink] = await Promise.all([
+    phone
+      ? supabase
+          .from('waitlist')
+          .select('dinghy_line')
+          .eq('phone', identity?.handle as string)
+          .in('status', ['invited', 'active'])
+          .not('dinghy_line', 'is', null)
+          .limit(1)
+          .maybeSingle()
+      : Promise.resolve({ data: null }),
+    chatGuid ? loadLinkedDockForChat(chatGuid).catch(() => null) : Promise.resolve(null),
+  ])
   const assignedLine = (assigned?.dinghy_line as string | undefined) ?? null
 
   let reminders: Array<{ id: string; message: string; fire_at: string }> = []
@@ -92,6 +104,29 @@ export default async function ProfilePage({
       {erasureEnabled() && <DataErasurePanel />}
 
       <ConnectionsPanel data={connections} tz={tz} connectLinks={ACCOUNTS.filter((a) => !have.has(a.provider)).map((a) => ({ name: a.name, auth: a.auth }))} />
+
+      <section className={styles.section}>
+        <h2 className={styles.h2}>Agent workspace bridge</h2>
+        <ul className={styles.list}>
+          <li className={styles.item}>
+            <div className={styles.grow}>
+              <div className={styles.name}>Dock multi-agent harness</div>
+              <div className={styles.desc}>
+                {dockLink
+                  ? `Paired with Chief of Staff ${dockLink.chief_name}. Text @${dockLink.chief_name} or ask Dinghy to stage a swarm; text "unlink dock" to disconnect.`
+                  : 'Optional: pair from Dock Settings → Devices by texting "pair <code>" in iMessage.'}
+              </div>
+            </div>
+            {dockLink ? (
+              <span className={styles.on}>Paired</span>
+            ) : (
+              <a className={styles.connect} href="https://dock-harness.vercel.app/settings?tab=devices">
+                Open Dock
+              </a>
+            )}
+          </li>
+        </ul>
+      </section>
 
       <section className={styles.section}>
         <h2 className={styles.h2}>Upcoming reminders</h2>
