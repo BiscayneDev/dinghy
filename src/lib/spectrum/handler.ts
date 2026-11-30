@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createConnectLink, ensureIdentity, isGoogleConnected, isPayboxConnected, isGithubConnected, isHealthConnected, loadFacts, loadHistory, saveMessage, saveMessageReturningId, updateMessageContent, type DinghyFact, type HistoryMessage } from '@/spectrum/store'
 import { wantsPageResend, latestChatFile, verifiedPage, deliverHostedLink } from '@/lib/files/recover'
 import { fileReply } from '@/lib/files/reply'
 import { assertAccountActive, erasureEnabled, isEraseIntent } from '@/lib/data-portability/erasure-state'
@@ -17,21 +17,6 @@ import { dockDepsWithSend } from '@/lib/dock/runtime'
 
 import { typing } from 'spectrum-ts'
 import { isDataExportIntent, makeDataExport, canDeliverDataExport } from '@/lib/data-portability/export'
-import {
-    ensureIdentity,
-    isGoogleConnected,
-    isPayboxConnected,
-    isGithubConnected,
-    isHealthConnected,
-    loadFacts,
-    loadHistory,
-    saveMessage,
-    saveMessageReturningId,
-    updateMessageContent,
-    createConnectLink,
-    type DinghyFact,
-    type HistoryMessage,
-} from '@/spectrum/store'
 import { verifiedWaitlistBackground } from './background-context'
 import { firstReplyBundleDecision, isGoogleReconnectIntent, FIRST_USE_SUGGESTIONS, FIRST_USE_SUGGESTIONS_NO_GOOGLE, GOOGLE_CONNECT_ASK } from './connect-lines'
 import { wantsPlaces } from '@/lib/places/intent'
@@ -40,9 +25,7 @@ import { recordUsage, spendToolFor, type GatewayUsage } from './metering'
 import { allowanceUsedUpMessage, claimLimitNotice, isOverDailyAllowance } from '@/lib/allowance'
 import { provisionSpectrumIdentity } from './provision'
 import { classifyUserTurn } from './turn-class'
-import { selectDeliverable, type DeliverableContract } from '@/lib/files/deliverable-contract'
-import { CLARIFY_MARK, stripClarifyMark, pendingItineraryClarification, continueAfterClarification, decideClarificationReply, type ReplyVerdict } from '@/lib/files/itinerary-continuation'
-import { decideHeldNote, deliveredFileContext, deliveredFileUrls } from '@/lib/files/deliverable-intent'
+import { selectDeliverable } from '@/lib/files/deliverable-contract'
 import { gateTools } from './tool-gating'
 import { capabilitiesFor, guestCapabilities, guestToolContext, liveInfoTools, loadImessageToolContext, toolsFor } from './imessage-tools'
 import { reminderToolsFor } from './reminders'
@@ -55,7 +38,6 @@ import { GATEWAY_URL, SHIPYARD_API_KEY, SHIPYARD_MODEL } from './config'
 import { dinghyContactCard } from './contact-card'
 import { takeLooseConnectLink } from '@/lib/tools/google-connect'
 import { dinghyLineFor } from './line-for-chat'
-import { randomUUID } from 'crypto'
 import { createServerClient } from '@/lib/supabase/server'
 import { hitRateLimit, RATE_NOTICE } from './rate-limit'
 import {
@@ -71,12 +53,7 @@ import {
     type BetaRole,
 } from './beta-gate'
 import { earlierUserText, loadActiveRuns, steerNote } from './active-run'
-import { fileUrlOf, saveFileOrigin } from '@/lib/files/origin'
-import { recoverRepliedPageRequest, withPageRequest, REPLY_ORIGIN_REFUSAL, PENDING_PAUSED_REPLY } from './reply-origin'
-import { intakeRedo } from './redo-intake'
-import { realIntakeDeps } from './redo-intake-runtime'
-import { loadPendingRedo, redoJobsAllowed, redoMode } from './redo-jobs'
-import { resolvePendingRedo } from './redo-pending'
+import { saveFileOrigin } from '@/lib/files/origin'
 import { decideTurnDeliverable } from './deliverable-turn'
 import { claimInboundDelivery, enqueueOutbox, markOutboxFailed, markOutboxSent, type OutboxKind } from './outbox'
 import { briefableUserId, handleMuteIntent } from './briefing'
@@ -675,7 +652,7 @@ export async function handleSpectrumMessage(space: InboundSpace, message: Inboun
 
     const t0 = Date.now()
     // Memory loads in parallel with history; any failure means no memory.
-    const [memory, historyRaw, loadedFacts] = await Promise.all([
+    const [memory, history, loadedFacts] = await Promise.all([
         loadMemoryContext(chatGuid, text).catch((err) => {
             logErr('memory load failed', err)
             return EMPTY_MEMORY
@@ -689,9 +666,6 @@ export async function handleSpectrumMessage(space: InboundSpace, message: Inboun
             return [] as DinghyFact[]
         }),
     ])
-    // The pending-question marker is internal state: read it once here, then no other consumer of history ever sees it.
-    const pendingQuestion = pendingItineraryClarification(historyRaw)
-    const history = historyRaw.map((m) => (m.role === 'assistant' && m.content.startsWith(CLARIFY_MARK) ? { ...m, content: stripClarifyMark(m.content) } : m))
     const facts = productFactsFor(role, loadedFacts)
     const memoryBlock = renderMemoryBlock(memory)
     const tContext = Date.now()
@@ -933,7 +907,7 @@ export async function handleSpectrumMessage(space: InboundSpace, message: Inboun
 
     // "thanks" / "ok" / "got it": a tapback, not another message.
     {
-        const recent = (await loadHistory(chatGuid, 2).catch(() => [] as HistoryMessage[])).map((m) => ({ ...m, content: stripClarifyMark(m.content) }))
+        const recent = await loadHistory(chatGuid, 2).catch(() => [] as HistoryMessage[])
         const lastAssistant = [...recent].reverse().find((m) => m.role === 'assistant')?.content ?? null
         // A repeated Y after a completed action is not a new task. Do not let
         // the model reconstruct the old draft from history and send it twice.
@@ -1030,76 +1004,9 @@ export async function handleSpectrumMessage(space: InboundSpace, message: Inboun
     }
 
     // Model-owned deliverable intent: with the flag on, one bounded Jev judgment decides
-    // what (if any) deliverable every turn asks for. The keyword matcher is only the outage
-    // fallback when the decision is unavailable or uncertain; with the flag off it stays the selector.
-    let deliverable: (DeliverableContract & { redo?: true }) | null
-    let redoRefusal: string | null = null
-    const afterFile = deliveredFileContext(full)
-    // Whether redo jobs may start for this chat right now (flag mode and, in proof mode, an armed one-shot authorization). Read once, only when a page was recently delivered.
-    const pendingRedo = redoMode() !== 'off' ? await loadPendingRedo(chatGuid) : null
-    const redoAllowed = afterFile || pendingRedo ? await redoJobsAllowed(chatGuid) : false
-    if (pendingRedo && redoAllowed) {
-        // The user was asked which page their complaint was about; this message may be the answer. The kept complaint continues automatically.
-        const pendingReply = await resolvePendingRedo(chatGuid, text, replyTo, pendingRedo).catch((err) => { logErr('redo pending failed', err); return null })
-        if (pendingReply) {
-            const delivered = await sendText(space, chatGuid, 'reply', pendingReply)
-            if (delivered) await saveMessage(chatGuid, 'assistant', pendingReply).catch((err) => logErr('redo reply save failed', err))
-            await import('./redo-worker-runtime').then((m) => m.kickRedoJobs(handlerEntryAt)).catch((err) => logErr('redo kick failed', err))
-            return
-        }
-    }
-    deliverable = await decideTurnDeliverable({ text, full, afterFile: Boolean(afterFile), redoAllowed, sender: senderAddress(message.sender) ?? undefined })
-    if (deliverable?.redo) {
-        if (!redoAllowed) {
-            // Redo jobs are not active: a correction is ordinary chat, never a promise nobody runs.
-            deliverable = null
-        } else {
-            const complaint: string = text
-            const heldContext = JSON.stringify(full.slice(-8).map((m) => ({ role: m.role, content: m.content }))).slice(0, 10000)
-            redoRefusal = await intakeRedo(chatGuid, afterFile ? fileUrlOf(afterFile.line) : null, complaint, realIntakeDeps(() => decideHeldNote({ gatewayUrl: GATEWAY_URL, apiKey: SHIPYARD_API_KEY ?? "", request: complaint, context: heldContext, signal: AbortSignal.timeout(8000) })), { replied: replyTo?.text ? fileUrlOf(replyTo.text) : null, candidates: deliveredFileUrls(full) })
-            deliverable = null
-        }
-    }
-    if (redoRefusal) {
-        const delivered = await sendText(space, chatGuid, 'reply', redoRefusal)
-        if (delivered) await saveMessage(chatGuid, 'assistant', redoRefusal).catch((err) => logErr('redo reply save failed', err))
-        // Start the queued job now, inside this webhook's own execution window, so the user does not wait for a cron tick. The cron route rescues anything this misses.
-        if (redoAllowed) await import('./redo-worker-runtime').then((m) => m.kickRedoJobs(handlerEntryAt)).catch((err) => logErr('redo kick failed', err))
-        return
-    }
-    // A pending itinerary question carries the original request forward only when the model judges the new message to be its answer.
-    let replyVerdict: ReplyVerdict | null = null
-    if (pendingQuestion) replyVerdict = await decideClarificationReply({ gatewayUrl: GATEWAY_URL, apiKey: SHIPYARD_API_KEY, pending: pendingQuestion, reply: text, signal: AbortSignal.timeout(8000) }).catch(() => null)
-    // Two answers to the same question must not both start the itinerary: one atomic claim per question (the inbound-dedupe RPC). The loser, or a failed claim, is handled as an ordinary message.
-    if (pendingQuestion && replyVerdict === 'answer' && !(await claimInboundDelivery(`itin-clarify:${createHash('sha256').update(`${chatGuid}\n${pendingQuestion.key}`).digest('hex')}`, chatGuid))) replyVerdict = null
-    deliverable = continueAfterClarification(pendingQuestion, replyVerdict, text, deliverable)
-    // A native reply to a delivered page is about that page. Recover its own original request (strict, same checks as redo) so the work never runs on the bare words;
-    // when it cannot be recovered, say so and stop before any research. A kept redo note with redo paused is never turned into a paid run.
-    const repliedPage = replyTo?.text ? fileUrlOf(replyTo.text) : null
-    if (repliedPage && pendingRedo && !redoAllowed) {
-        const delivered = await sendText(space, chatGuid, 'reply', PENDING_PAUSED_REPLY)
-        if (delivered) await saveMessage(chatGuid, 'assistant', PENDING_PAUSED_REPLY).catch((err) => logErr('pending paused reply save failed', err))
-        return
-    }
-    if (repliedPage && deliverable && !deliverable.redo) {
-        const got = await recoverRepliedPageRequest(realIntakeDeps(async () => null), chatGuid, repliedPage)
-        if (got.ok) deliverable = { ...deliverable, request: withPageRequest(got.request, deliverable.request) }
-        else {
-            const delivered = await sendText(space, chatGuid, 'reply', REPLY_ORIGIN_REFUSAL)
-            if (delivered) await saveMessage(chatGuid, 'assistant', REPLY_ORIGIN_REFUSAL).catch((err) => logErr('reply origin refusal save failed', err))
-            return
-        }
-    }
-    let askedQuestion = false
-    const answeredQuestion = Boolean(pendingQuestion && replyVerdict === 'answer' && deliverable?.kind === 'itinerary')
-    const itineraryJob = deliverable?.kind === 'itinerary'
-    // The acknowledgement waits until the first model judgment decides to do the work; a clarifying question must not follow a promise.
-    const acknowledgeItinerary = async () => {
-        const acknowledgement = 'I am putting the itinerary together. I will send it here when it is ready.'
-        const delivered = await sendText(space, chatGuid, 'reply', acknowledgement)
-        if(delivered)await saveMessage(chatGuid, 'assistant', acknowledgement).catch((err)=>logErr('itinerary acknowledgement save failed',err))
-    }
-    const deadlineAt = turnStartedAt + (itineraryJob ? 240_000 : TURN_WORK_MS)
+    // what (if any) deliverable every turn asks for; otherwise the deterministic selector runs.
+    const deliverable = await decideTurnDeliverable({ text, full, sender: senderAddress(message.sender) ?? undefined })
+    const deadlineAt = turnStartedAt + TURN_WORK_MS
     const onStage = runStageRecorder(chatGuid, message.id)
     const tChatStart = Date.now()
     const typingHandle = startTypingReTap(space)
@@ -1176,9 +1083,8 @@ export async function handleSpectrumMessage(space: InboundSpace, message: Inboun
         const runCtx = toolCtx ?? guestToolContext()
         if (tools.length > 0) {
             const toolOpts = {
-                deadlineAt, onStage,
-                ...(itineraryJob ? { onCommit: acknowledgeItinerary } : {}),
-                ...(answeredQuestion ? { clarified: true } : {}),
+                deadlineAt,
+                onStage,
                 sender: senderAddress(message.sender) ?? undefined,
                 taskClass: classifyUserTurn(selectDeliverable(full)?.request ?? text),
                 gatewayUrl: GATEWAY_URL,
@@ -1194,29 +1100,11 @@ export async function handleSpectrumMessage(space: InboundSpace, message: Inboun
                 volatile: (background ?? '') + '\n\n' + clock,
                 interviewLine: interviewLine ?? undefined,
                 onUsage,
-                // One-use catalogue proof claim (ui-proof-once.ts): durable, at most one success per
-                // sender, keyed independently of any consumed internal-proof token. Failure closes
-                // the proof gate; it never blocks or alters the normal turn.
-                uiProofClaim: async (sender: string) => {
-                    try {
-                        const db = createServerClient()
-                        const { data, error } = await db.rpc('claim_inbound_delivery', {
-                            p_message_id: `ui-proof-once:${sender}`,
-                            p_chat_guid: 'uiproof;-;once',
-                            p_claim_id: randomUUID(),
-                        })
-                        if (error) return false
-                        return data === true
-                    } catch {
-                        return false
-                    }
-                },
                 ...(wantsPlaces(text) && tools.some((t) => t.name === 'find_places') ? { forceTool: 'find_places' } : {}),
             }
             const r = await chatWithTools(full, toolOpts, tools, runCtx)
             if (r.deliverable) await onStage('reply_ready', `deliverable:${r.deliverable.kind}:${r.deliverable.state}`)
-            reply = stripClarifyMark(r.reply)
-            askedQuestion = Boolean(r.clarification)
+            reply = r.reply
             replyTainted = Boolean(r.tainted)
             toolCalls = r.toolCalls
             iterations = r.iterations
@@ -1250,7 +1138,7 @@ export async function handleSpectrumMessage(space: InboundSpace, message: Inboun
         }))
         const tChatEnd = Date.now()
         clearTimeout(eyesTimer)
-        const recentAfter = (await loadHistory(chatGuid, 6).catch(() => [] as HistoryMessage[])).map((m) => ({ ...m, content: stripClarifyMark(m.content) }))
+        const recentAfter = await loadHistory(chatGuid, 6).catch(() => [] as HistoryMessage[])
         const threaded = activeRuns.length > 0 || shouldThread({ replyTo }, recentAfter, text)
         // A bare URL on the reply's last line goes out as its own rich-link
         // bubble so the preview card unfurls (articles, bookings, pages).
@@ -1272,7 +1160,7 @@ export async function handleSpectrumMessage(space: InboundSpace, message: Inboun
         }
         await onStage('reply_attempted', answerDelivered ? 'delivered' : 'not_confirmed')
         await settleWorkingTapback(message, eyes, text)
-        await saveMessage(chatGuid, 'assistant', askedQuestion ? CLARIFY_MARK + plainReply : plainReply, replyTainted).catch((err) => logErr('message save failed', err))
+        await saveMessage(chatGuid, 'assistant', plainReply, replyTainted).catch((err) => logErr('message save failed', err))
         // The exact draft, rendered by the server, as its own bubble.
         const loose = takeLooseProposal(chatGuid)
         const proposal = actions?.proposal() ?? loose

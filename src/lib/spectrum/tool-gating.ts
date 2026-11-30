@@ -24,7 +24,7 @@ export const GROUPS: Group[] = [
     { name: 'wallet', blurb: 'wallet balances, on-ramp, signing', owns: /^(wallet_|paybox)/, when: /\b(wallet|balances?|usdc|crypto|paybox|on-?ramp|eth|solana|transfer|pay(ment)?|fund|deposit|withdraw|sign)\b/i },
     { name: 'x', blurb: 'X / Twitter reads and posts', owns: /^(x_|twitter_)/, when: /\b(twitter|tweets?|x\.com|x posts?|retweet|timeline)\b|@\w+/i },
     { name: 'github', blurb: 'GitHub repos, issues, PRs, notifications', owns: /^github_/, when: /\b(github|repos?|repository|issues?|pull requests?|prs?|commits?|branch|merge|notifications?)\b/i },
-    { name: 'computer', blurb: 'browser, computer, workflows, recipes: act on websites, automate', owns: /^(computer_|browser_|workflow_|recipe_)/, when: /\b(browse|browser|web ?sites?|sites?|click|log ?in|fill|forms?|book|order|buy|checkout|screenshot|automate|automation|workflows?|recipes?|computer|run|scrape|download|upload)\b|https?:\/\//i },
+    { name: 'computer', blurb: 'browser, computer, workflows: act on websites, automate', owns: /^(computer_|browser_|workflow_)/, when: /\b(browse|browser|web ?sites?|sites?|click|log ?in|fill|forms?|book|order|buy|checkout|screenshot|automate|automation|workflows?|computer|run|scrape|download|upload)\b|https?:\/\//i },
     { name: 'invites', blurb: 'invite links and invite balance', owns: /^invite_/, when: /\b(invites?|referral|friends?|waitlist|allowance)\b/i },
     { name: 'file_revoke', blurb: 'take down a shared file or page', owns: /^revoke_file$/, when: /\b(revoke|unshare|delete (the )?(file|page|link)|take (it )?down)\b/i },
 ]

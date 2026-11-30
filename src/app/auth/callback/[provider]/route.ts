@@ -326,35 +326,13 @@ interface ConnectOutcome {
   pendingRequest: string | null
 }
 
-async function notifyConnectSuccess(connect: ConnectOutcome): Promise<void> {
-  if (connect.platform === 'telegram') {
-    const { sendMessage } = await import('@/lib/telegram/client')
-    await sendMessage({ chatId: Number(connect.chatId), text: 'google connected ✓' })
-    if (connect.pendingRequest) {
-      const { handleTelegramUpdate } = await import('@/lib/orchestrator')
-      await handleTelegramUpdate({
-        message: {
-          message_id: 0,
-          chat: { id: Number(connect.chatId), type: 'private' },
-          date: Math.floor(Date.now() / 1000),
-          text: connect.pendingRequest,
-          from: { id: Number(connect.chatId), is_bot: false, first_name: '' },
-        },
-      } as never)
-    }
-  }
-  // imessage: the Spectrum process polls claimPendingResume(chatGuid) and
-  // sends the confirmation + resumed answer itself.
+async function notifyConnectSuccess(_connect: ConnectOutcome): Promise<void> {
+  // iMessage: the Spectrum sweep polls claimPendingResume(chatGuid) and sends
+  // the confirmation + resumed answer itself.
 }
 
-async function notifyConnectFailure(connect: ConnectOutcome): Promise<void> {
-  if (connect.platform === 'telegram') {
-    const { sendMessage } = await import('@/lib/telegram/client')
-    await sendMessage({
-      chatId: Number(connect.chatId),
-      text: "google connect didn't go through — try again and i'll send a fresh link",
-    })
-  }
+async function notifyConnectFailure(_connect: ConnectOutcome): Promise<void> {
+  // iMessage: failed attempts expire cleanly; user requests a fresh link in chat.
 }
 
 /**

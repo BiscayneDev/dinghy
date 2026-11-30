@@ -1,7 +1,5 @@
 import { LINK_VIDEO } from '@/lib/brand/link-video'
-import {ITINERARY_CANDIDATE_NOTE} from './itinerary-candidates'
-import {ITINERARY_DAY_HEADING_NOTE} from './itinerary-contract'
-import {generatedPage,validatePage} from '@/lib/pages/runtime'
+import { generatedPage, validatePage } from '@/lib/pages/runtime'
 import { optionalWithin, verifyShareMetadata, type ImageryState } from './imagery'
 import { renderSurfacePreview, type PreviewResult } from '@/lib/brand/surface-preview'
 import { surfacePlan } from './surface-contract'
@@ -188,9 +186,9 @@ export function fileToolsFor(redo?: { opId: string; googleDerived: boolean }): F
     const createFile: Tool = {
         name: 'create_file',
         description:
-            'Make a polished document for the user: plans, itineraries, schedules, notes, checklists, summaries, tables. ' +
+            'Make a polished document for the user: briefs, memos, schedules, notes, checklists, summaries, comparison tables. ' +
             'Write the body in Markdown (## headings, - lists, | tables |, > callouts). A list item starting with a time like "09:00" becomes a schedule row. ' +
-            ITINERARY_CANDIDATE_NOTE+' '+ITINERARY_DAY_HEADING_NOTE+' The server builds itinerary source rows from bound source_records; do not transcribe a :::sources block or URLs. Use source bindings for the facts and links you use. ' +
+            'Use source bindings ({{source:src1.url}}, {{source:src1.title}}) for researched facts and links from this turn source_records. ' +
             'By default it becomes a file link (a here.now page with a pdf download on it) that opens with one tap, no code; the link is sent right after your reply. ' +
             'Set attach=true only when they want the file itself in the chat (a pdf to print or forward as a file). docx (to edit in Word), csv and md always arrive as attachments. ' +
             'The link is private unless they forward it: anyone they send it to can open it too. It expires after 7 days; asking again later makes a fresh link. ' +
@@ -198,11 +196,10 @@ export function fileToolsFor(redo?: { opId: string; googleDerived: boolean }): F
         inputSchema: {
             type: 'object',
             properties: {
-                title: { type: 'string', description: 'Document title, e.g. "Weekend in Key Biscayne"' },
-                kind: { type: 'string', enum: ['file', 'itinerary'], description: 'Use itinerary only for an actual trip itinerary. Otherwise file.' },
-                subtitle: { type: 'string', description: 'Optional one-line subtitle: who, when, where' },
-                itinerary_candidates: {type:'array',description:ITINERARY_CANDIDATE_NOTE,items:{type:'object',properties:{kind:{type:'string',enum:['hotel','restaurant','activity']},name:{type:'object',properties:{source:{type:'string',description:'ID of a successful page read from source_records'},field:{type:'string',enum:['content']},excerpt:{type:'string',description:'Exact literal page-content excerpt, preferred to counting offsets'},start:{type:'integer'},end:{type:'integer'}},required:['source','field'],additionalProperties:false},reason:{type:'string'},catch:{type:'string'},role:{type:'string',enum:['favorite','runner_up','skip']},fit:{type:'string'},slot:{type:'string'},evidence:{type:'object',properties:{source:{type:'string'},field:{type:'string',enum:['content']},excerpt:{type:'string',description:'Exact literal page-content excerpt'},start:{type:'integer'},end:{type:'integer'}},required:['source','field'],additionalProperties:false},price:{type:'object',properties:{source:{type:'string',description:'ID of a successful page read from source_records'},field:{type:'string',enum:['content']},excerpt:{type:'string',description:'Exact literal page-content excerpt, preferred to counting offsets'},start:{type:'integer'},end:{type:'integer'}},required:['source','field'],additionalProperties:false},rating:{type:'object',properties:{source:{type:'string',description:'ID of a successful page read from source_records'},field:{type:'string',enum:['content']},excerpt:{type:'string',description:'Exact literal page-content excerpt, preferred to counting offsets'},start:{type:'integer'},end:{type:'integer'}},required:['source','field'],additionalProperties:false},area:{type:'object',properties:{source:{type:'string',description:'ID of a successful page read from source_records'},field:{type:'string',enum:['content']},excerpt:{type:'string',description:'Exact literal page-content excerpt, preferred to counting offsets'},start:{type:'integer'},end:{type:'integer'}},required:['source','field'],additionalProperties:false}},required:['kind','name'],additionalProperties:false}},
-                body: { type: 'string', description: ITINERARY_CANDIDATE_NOTE+' '+ITINERARY_DAY_HEADING_NOTE+' The document body in Markdown. For interactive own-web Pages use :::pages then JSON {version:1,components:[{id,type,title,rows:[{id,label,detail}]}]} then :::. Types comparison/filter/checklist/map (map requires source-supported lat/lon; no guessed indoor route). Stable IDs preserve local state. Optional code is worker-only JavaScript returning a subset of declared row IDs; no network, accounts, sends or purchases. Static text/PDF fallback always remains. For researched facts use {{source:src1.title}}, {{source:src1.url}}, {{source:src1.published_date}} or literal {{source:src1.content:START:END}} excerpts from this turn source_records. Never invent IDs; missing fields stay unknown.' },
+                title: { type: 'string', description: 'Document title, e.g. "Series Seed Investor Memo"' },
+                kind: { type: 'string', enum: ['file'], description: 'Document kind (file).' },
+                subtitle: { type: 'string', description: 'Optional one-line subtitle: who, when, context' },
+                body: { type: 'string', description: 'The document body in Markdown. For interactive own-web Pages use :::pages then JSON {version:1,components:[{id,type,title,rows:[{id,label,detail}]}]} then :::. Types comparison/filter/checklist/map (map requires source-supported lat/lon; no guessed indoor route). For researched facts use {{source:src1.title}}, {{source:src1.url}}, {{source:src1.published_date}} or literal {{source:src1.content:START:END}} excerpts from this turn source_records. Never invent IDs; missing fields stay unknown.' },
                 format: { type: 'string', enum: FORMATS, description: 'pdf (default), docx, html, csv or md' },
                 attach: { type: 'boolean', description: 'Send the file itself as an attachment instead of a private file link. Only when asked for the file.' },
             },
