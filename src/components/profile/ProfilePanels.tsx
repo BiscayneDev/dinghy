@@ -48,7 +48,7 @@ export function FilesShelf({ files, error, loading, more, loadMore, retry }: { f
         <span className={styles.status}>{state === 'live' ? `Shared link${f.expires_at ? ` expires ${new Date(f.expires_at).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric' })}` : ''}` : state === 'expired' ? 'Link expired' : state === 'private' ? 'Only you can open this saved copy' : 'No longer available'}</span>
       </div></article> })}</div>
     {more && <button className={styles.textButton} disabled={loading} onClick={loadMore}>{loading ? 'Loading…' : 'Show more files →'}</button>}
-    <p className={styles.foot}>Your library is private. Anyone with a shared here.now link can open that file until the link expires or is revoked.</p>
+    <p className={styles.foot}>Your library is private. Anyone with a shared Dinghy page link can open that file until the link expires or is revoked.</p>
   </section>
 }
 export default function ProfilePanels({ fixture }: { fixture?: PanelsFixture }) {

@@ -213,6 +213,8 @@ export interface FileRecord {
     markdown: string
     expires_at: string | null
     created_at?: string
+    shared_state?: Record<string, unknown> | null
+    shared_state_updated_at?: string | null
     /** Redo artifacts only: ties the file to the job attempt that made it, and to Google-derived input. */
     redo_op_id?: string
     redo_google_derived?: boolean
@@ -228,7 +230,7 @@ export async function rememberFile(userId: string, chatGuid: string | null, f: F
 export async function recentFiles(userId: string, limit = 5): Promise<FileRecord[]> {
     const { data, error } = await createServerClient()
         .from('dinghy_files')
-        .select('title, format, url, expires_at, created_at, markdown')
+        .select('title, kind, format, url, expires_at, created_at, markdown, shared_state, shared_state_updated_at')
         .eq('user_id', userId)
         .is('deleted_at', null)
         .is('revoked_at', null)

@@ -29,6 +29,14 @@ import type { Tool, ToolResult, UserContext } from '@/lib/llm/types'
 import { renderFile, renderHtml, type DinghyDoc, type FileFormat, type RenderedFile } from './render'
 import { attachPhotos, type Photo } from './photos'
 import { publishSite, revokeSite, shareEnabled, updateSite, type PublishedSite, type SiteFile } from './share'
+import {
+    firstPartyPagesEnabled,
+    publishFirstPartyPage,
+    revokeFirstPartyPage,
+    summarizeSharedPage,
+    tokenFromPageLink,
+    type SharedPageState,
+} from './first-party-page'
 import { findFile, rememberFile } from '@/lib/spectrum/plans'
 import { geocodeCached, nearbyEateries, keywords, toPlaces, zoneAt, anchorConfident, looksLikeStreetAddress, geocoderIsPrivate, BudgetUnavailable } from '@/lib/places/osm'
 import { freshPin, roundCoord } from '@/lib/places/pin'
@@ -117,11 +125,17 @@ export function shortDate(iso: string, timeZone = 'America/New_York'): string {
     return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone }).toLowerCase()
 }
 
-async function store(userId: string, file: RenderedFile): Promise<string | null> {
+async function storeStoragePath(userId: string, file: RenderedFile): Promise<string> {
     const supabase = createServerClient()
     const path = `${userId}/${randomUUID()}/${file.filename}`
     const up = await supabase.storage.from(FILES_BUCKET).upload(path, file.bytes, { contentType: file.mimeType, upsert: false })
     if (up.error) throw up.error
+    return path
+}
+
+async function store(userId: string, file: RenderedFile): Promise<string | null> {
+    const supabase = createServerClient()
+    const path = await storeStoragePath(userId, file)
     const signed = await supabase.storage.from(FILES_BUCKET).createSignedUrl(path, LINK_TTL_SECONDS, { download: file.filename })
     if (signed.error) throw signed.error
     return signed.data?.signedUrl ?? null
@@ -218,7 +232,79 @@ export function fileToolsFor(redo?: { opId: string; googleDerived: boolean }): F
             const kind = (input as Record<string, unknown>).kind === 'itinerary' ? 'itinerary' : 'file'
             const wantsPage = !parsed.attach && HOSTABLE.includes(parsed.format)
             let hostError: string | undefined
-            if (wantsPage && shareEnabled()) {
+            if (wantsPage && firstPartyPagesEnabled() && ctx.userId) {
+                try {
+                    const pdf = parsed.format === 'pdf' ? await renderFile(parsed.doc, 'pdf') : null
+                    let pdfStoragePath: string | null = null
+                    if (pdf) {
+                        pdfStoragePath = await storeStoragePath(ctx.userId, pdf).catch(() => null)
+                    }
+                    const replyLine = await replyLineFor(ctx.chatGuid)
+                    const published = await publishFirstPartyPage({
+                        userId: ctx.userId,
+                        chatGuid: ctx.chatGuid ?? null,
+                        title: parsed.doc.title,
+                        subtitle: parsed.doc.subtitle,
+                        kind,
+                        markdown: parsed.doc.body,
+                        pdfStoragePath,
+                        replyLine: replyLine ?? null,
+                        googleDerived: ctx.photosOk !== true,
+                        redo,
+                    })
+                    if (closed || ctx.signal?.aborted) {
+                        return { success: false, error: 'Publication completed after the turn ended; the saved page can be recovered.' }
+                    }
+                    const file = pdf ?? (await renderFile(parsed.doc, 'html'))
+                    const hosted: HostedFile = { url: published.url, slug: published.token, expiresAt: published.expiresAt }
+                    const imagery: ImageryState = {
+                        page: 'ready',
+                        chat: 'fallback',
+                        share: ctx.photosOk === true ? 'ready' : 'fallback',
+                        metadata: 'verified',
+                        reason: ctx.photosOk === true ? 'no_vetted_photo' : 'privacy_gate',
+                    }
+                    const entry: MadeFile = {
+                        ...file,
+                        format: parsed.format,
+                        kind,
+                        title: parsed.doc.title,
+                        subtitle: parsed.doc.subtitle,
+                        link: null,
+                        hosted,
+                        imagery,
+                        markdown: parsed.doc.body,
+                    }
+                    made.push(entry)
+                    const chatPreview = await optionalWithin(
+                        renderSurfacePreview(parsed.doc, 'chat', [], true),
+                        1500,
+                        { bytes: null, route: 'static_link' as const, reason: 'renderer_error' as const }
+                    )
+                    if (!closed && !ctx.signal?.aborted && chatPreview.bytes) {
+                        entry.card = chatPreview.bytes
+                        imagery.chat = 'ready'
+                    }
+                    return {
+                        success: true,
+                        data: {
+                            status: 'queued_for_delivery',
+                            delivery: 'file_link',
+                            multiplayer: true,
+                            surfaces: {
+                                types: surfacePlan(parsed.doc.body).types,
+                                unknown: surfacePlan(parsed.doc.body).unknown,
+                                imagery,
+                            },
+                            expires: shortDate(published.expiresAt),
+                            note: 'The app sends the live getdinghy.sh page link immediately after your assistant message, without waiting for the user. Anyone they forward it to can RSVP, vote on options, or check off items live on the page. Never reuse a link from history. Give a short verdict, not a delivery promise or link.',
+                        },
+                    }
+                } catch (err) {
+                    console.error('[dinghy] first-party page publish failed', err instanceof Error ? err.message : err)
+                    hostError = 'could not make the file link, sending the file instead'
+                }
+            } else if (wantsPage && shareEnabled()) {
                 try {
                     const { hosted, pdf, enrichImagery, imagery, previews, prepareChat } = await host(parsed.doc, parsed.format, ctx.userId, await replyLineFor(ctx.chatGuid), ctx.photosOk === true, ctx.signal)
                     const file = pdf ?? (await renderFile(parsed.doc, 'html'))
@@ -368,9 +454,70 @@ export function fileToolsFor(redo?: { opId: string; googleDerived: boolean }): F
             try {
                 const f = await findFile(ctx.userId, query)
                 if (!f) return { success: false, error: 'no saved file matches that' }
-                return { success: true, data: { title: f.title, format: f.format, url: f.url, made: f.created_at, body: f.markdown } }
+                const hasShared = f.shared_state && Object.keys(f.shared_state).length > 0
+                return {
+                    success: true,
+                    data: {
+                        title: f.title,
+                        format: f.format,
+                        url: f.url,
+                        made: f.created_at,
+                        body: f.markdown,
+                        ...(hasShared
+                            ? {
+                                  group_state: summarizeSharedPage({
+                                      title: f.title,
+                                      url: f.url,
+                                      markdown: f.markdown,
+                                      kind: f.kind,
+                                      sharedState: f.shared_state as SharedPageState,
+                                      sharedStateUpdatedAt: f.shared_state_updated_at ?? null,
+                                  }),
+                              }
+                            : {}),
+                    },
+                }
             } catch {
                 return { success: false, error: 'could not open saved files just now' }
+            }
+        },
+    }
+
+    const readPageState: Tool = {
+        name: 'read_page_state',
+        description:
+            'Read live multiplayer responses on a shared Dinghy page you made (RSVPs, stay weights, live RSVP-adjusted dollar splits, option/hotel votes, and shared checklist progress). ' +
+            'Call this when the user asks who is in, who voted, what the updated per-person split is, or what tasks are checked off on a trip/event/plan page.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                query: {
+                    type: 'string',
+                    description: 'Words from the page title (e.g. "austin bachelor") or its getdinghy.sh/p/... link',
+                },
+            },
+            required: ['query'],
+        },
+        async execute(input: unknown, ctx: UserContext): Promise<ToolResult> {
+            const query = str(((input ?? {}) as Record<string, unknown>).query)
+            if (!query) return { success: false, error: 'query is required' }
+            if (!ctx.userId) return { success: false, error: 'no saved pages for this chat' }
+            try {
+                const f = await findFile(ctx.userId, query)
+                if (!f) return { success: false, error: 'no saved page matches that' }
+                return {
+                    success: true,
+                    data: summarizeSharedPage({
+                        title: f.title,
+                        url: f.url,
+                        markdown: f.markdown,
+                        kind: f.kind,
+                        sharedState: (f.shared_state ?? {}) as SharedPageState,
+                        sharedStateUpdatedAt: f.shared_state_updated_at ?? null,
+                    }),
+                }
+            } catch {
+                return { success: false, error: 'could not read page responses just now' }
             }
         },
     }
@@ -378,17 +525,21 @@ export function fileToolsFor(redo?: { opId: string; googleDerived: boolean }): F
     const revokeFile: Tool = {
         name: 'revoke_file',
         description:
-            'Delete a file link you made earlier (its here.now link is in the chat history) so it stops working for everyone, ' +
+            'Delete a file or page link you made earlier (in chat history) so it stops working immediately for everyone, ' +
             'e.g. when the user says they sent it to the wrong person or wants it gone. To give them a fresh link, make the file again with create_file.',
         inputSchema: {
             type: 'object',
-            properties: { link: { type: 'string', description: 'The file link, e.g. https://calm-boat-1a2b.here.now/' } },
+            properties: { link: { type: 'string', description: 'The shared link, e.g. https://www.getdinghy.sh/p/dp_... or https://calm-boat-1a2b.here.now/' } },
             required: ['link'],
         },
         async execute(input: unknown, ctx: UserContext): Promise<ToolResult> {
             const link = str(((input ?? {}) as Record<string, unknown>).link)
             if (!link) return { success: false, error: 'link is required' }
             try {
+                if (tokenFromPageLink(link)) {
+                    const r = await revokeFirstPartyPage(link, ctx.userId)
+                    return { success: true, data: { status: 'revoked', url: r.url, note: 'That link no longer opens for anyone.' } }
+                }
                 const r = await revokeSite(link, ctx.userId)
                 const { error } = await createServerClient().from('dinghy_files')
                     .update({ revoked_at: new Date().toISOString() })
@@ -402,7 +553,12 @@ export function fileToolsFor(redo?: { opId: string; googleDerived: boolean }): F
         },
     }
 
-    return { tools: shareEnabled() ? [createFile, findPlaces, recallFile, revokeFile] : [createFile, findPlaces, recallFile], files: () => [...made], close: () => { closed = true } }
+    const tools: Tool[] = firstPartyPagesEnabled()
+        ? [createFile, findPlaces, recallFile, revokeFile, readPageState]
+        : shareEnabled()
+          ? [createFile, findPlaces, recallFile, revokeFile]
+          : [createFile, findPlaces, recallFile]
+    return { tools, files: () => [...made], close: () => { closed = true } }
 }
 
 /** Remove "[sent file: x]" markers the model may copy into its reply text. */

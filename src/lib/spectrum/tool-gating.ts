@@ -28,6 +28,7 @@ export const GROUPS: Group[] = [
     { name: 'computer', blurb: 'browser, computer, workflows: act on websites, automate', owns: /^(computer_|browser_|workflow_)/, when: /\b(browse|browser|web ?sites?|sites?|click|log ?in|fill|forms?|book|order|buy|checkout|screenshot|automate|automation|workflows?|computer|run|scrape|download|upload)\b|https?:\/\//i },
     { name: 'invites', blurb: 'invite links and invite balance', owns: /^invite_/, when: /\b(invites?|referral|friends?|waitlist|allowance)\b/i },
     { name: 'file_revoke', blurb: 'take down a shared file or page', owns: /^revoke_file$/, when: /\b(revoke|unshare|delete (the )?(file|page|link)|take (it )?down)\b/i },
+    { name: 'page_state', blurb: 'read live group RSVPs, votes, splits, and checklist progress on a shared Dinghy page', owns: /^read_page_state$/, when: /\b(rsvps?|votes?|voted|who['’]?s (?:in|going|coming|out)|attending|responses?|split|shares?|checklist|checked|page|itinerary|bachelor|offsite|trip)\b/i },
 ]
 
 const MIN_TO_GATE = 12

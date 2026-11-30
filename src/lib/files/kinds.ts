@@ -62,7 +62,7 @@ export function skyOf(sky: string): { cls: string } {
 }
 
 export const num = (s?: string): number | null => {
-    const m = (s ?? '').match(/-?\d+(?:\.\d+)?/)
+    const m = (s ?? '').replace(/,/g, '').match(/-?\d+(?:\.\d+)?/)
     return m ? Number(m[0]) : null
 }
 
@@ -346,7 +346,7 @@ const money = (cents: number): string => '$' + (cents / 100).toLocaleString('en-
  * without a numeric token is null. The view-time script mirrors this rule exactly;
  * catalogue-breadth tests eval the emitted copy against this one for parity. */
 export const toCents = (s?: string): number | null => {
-    const tok = (s ?? '').match(/-?\d+(?:\.\d+)?/)?.[0]
+    const tok = (s ?? '').replace(/,/g, '').match(/-?\d+(?:\.\d+)?/)?.[0]
     if (!tok) return null
     const neg = tok[0] === '-'
     const [rawIp, fp = ''] = tok.slice(neg ? 1 : 0).split('.')

@@ -153,7 +153,7 @@ export interface PromptCapabilities {
 
 const FILES_LINE =
     'You can make polished generative UI pages and documents with create_file across both work and life: travel itineraries, bachelor-party/offsite plans, group cost splits, investor/research briefs, option comparisons, schedules, checklists and tables. ' +
-    'By default each one becomes a private file link (a here.now page with a PDF download) sent right after your reply; links expire after 7 days, attach=true sends the file directly, and revoke_file disables a link immediately. ' +
+    'By default each one becomes a live first-party Dinghy page link (getdinghy.sh/p/... with a PDF download and shared multiplayer RSVPs, option votes, and checklists) sent right after your reply; links expire after 7 days, attach=true sends the file directly, revoke_file disables a link immediately, and read_page_state reads live group RSVPs/votes/splits/checklists whenever they ask who responded. ' +
     'Never claim a new document was created without a successful create_file call in this turn, and never reuse an old URL from history. ' +
     'Every file is saved to memory: call recall_file before updating an earlier document, then call create_file with the complete updated version. ' +
     'For fresh nearby food/drink discovery ("coffee near X"), call find_places first (it builds the page itself). ' +

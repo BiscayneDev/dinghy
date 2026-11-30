@@ -12,7 +12,7 @@ export const EXPORT_SECTIONS: ExportSection[] = [
   ['memories', 'id,type,content,valid_from,superseded_at,created_at', 'user', 'id'],
   ['messages', 'id,role,content,created_at', 'user', 'id'],
   ['dinghy_plans', 'id,title,kind,starts_on,ends_on,places,people,details,source,created_at,updated_at,deleted_at', 'user', 'id'],
-  ['dinghy_files', 'id,title,format,kind,markdown,expires_at,created_at,deleted_at,revoked_at', 'user', 'id'],
+  ['dinghy_files', 'id,title,subtitle,format,kind,markdown,shared_state,shared_state_updated_at,expires_at,created_at,deleted_at,revoked_at', 'user', 'id'],
   ['reminders', 'id,message,fire_at,fired,created_at', 'user', 'id'],
   ['recipes', 'id,name,description,instructions,trigger_type,enabled,notify_on_run,created_at,updated_at', 'user', 'id'],
   ['recipe_runs', 'id,recipe_id,triggered_at,completed_at,status,output,duration_ms', 'user', 'id'],

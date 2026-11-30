@@ -17,7 +17,7 @@ export default async function FilePage({ params }: { params: Promise<{ id: strin
   return <CoastShell wide><a href="/profile" className={styles.back}>← Your Dinghy</a>
     <h1 className={styles.title}>{file.title}</h1>
     <p className={styles.meta}>Private saved copy · {new Date(file.created_at).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' })}</p>
-    {state === 'live' && <a className={styles.connect} href={safeFileUrl(file.url)!} target="_blank" rel="noopener noreferrer">Open on here.now</a>}
+    {state === 'live' && <a className={styles.connect} href={safeFileUrl(file.url)!} target="_blank" rel="noopener noreferrer">Open shared page</a>}
     {state === 'expired' && <p className={styles.meta}>The shared link has expired. Your saved copy is still here.</p>}
     {file.markdown.includes(':::pages') ? <><SavedPage fileId={file.id} html={renderHtml({title:file.title,body:file.markdown})}/><details><summary>Static saved view</summary><pre className={styles.savedBody}>{flattenBlocks(file.markdown)}</pre></details></> : <pre className={styles.savedBody}>{file.markdown}</pre>}
   </CoastShell>
