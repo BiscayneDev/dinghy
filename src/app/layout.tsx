@@ -3,10 +3,9 @@ import type { Metadata, Viewport } from "next"
 import { dmMono, fraunces, schibsted } from "./fonts"
 import "./globals.css"
 
-// www is the live host (the apex redirects to it), so canonical URLs use it.
 const SITE_URL = "https://www.getdinghy.sh"
 const TITLE = "Dinghy · Your first mate, one text away"
-const DESCRIPTION = "Dinghy is a personal AI assistant you reach over iMessage. Text it the way you'd text a person. It does the work."
+const DESCRIPTION = "The personal AI agent for founders over iMessage — ship PRs and triage mail by day, plan trips and spin up generative UI pages by night."
 
 export const viewport: Viewport = {
   width: "device-width",
@@ -18,7 +17,7 @@ export const viewport: Viewport = {
 export const metadata: Metadata = {
   title: {
     default: TITLE,
-    template: "%s - Dinghy",
+    template: "%s · Dinghy",
   },
   description: DESCRIPTION,
   applicationName: "Dinghy",
@@ -26,13 +25,13 @@ export const metadata: Metadata = {
   creator: "Dinghy",
   keywords: [
     "AI assistant",
+    "iMessage agent",
+    "founder assistant",
     "email automation",
     "calendar management",
     "GitHub integration",
+    "generative UI",
     "crypto wallet",
-    "productivity",
-    "automation",
-    "recipes",
   ],
   icons: {
     icon: [
@@ -43,8 +42,6 @@ export const metadata: Metadata = {
     apple: { url: "/apple-touch-icon.png", sizes: "180x180" },
   },
   manifest: "/manifest.json",
-
-  // Open Graph
   openGraph: {
     type: "website",
     url: SITE_URL,
@@ -63,16 +60,12 @@ export const metadata: Metadata = {
     videos: [{ ...LINK_VIDEO, secureUrl: LINK_VIDEO.url }],
     locale: "en_US",
   },
-
-  // Twitter
   twitter: {
     card: "summary_large_image",
     title: TITLE,
     description: DESCRIPTION,
     images: [`${SITE_URL}/api/og?v=2`],
   },
-
-  // Other
   robots: {
     index: true,
     follow: true,

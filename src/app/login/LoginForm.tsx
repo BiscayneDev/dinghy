@@ -60,7 +60,7 @@ export function LoginForm({ notice, next }: { notice?: string | null; next?: str
         </div>
         {error && <p className={styles.error}>{error}</p>}
         {resent && !error && <p className={styles.note}>New code sent.</p>}
-        <button className={styles.button} type="submit" disabled={busy || code.length !== 6}>{busy ? 'checking\u2026' : 'sign in'} <span aria-hidden="true">{"\u2192"}</span></button>
+        <button className={styles.button} type="submit" disabled={busy || code.length !== 6}>{busy ? 'Checking\u2026' : 'Sign in'} <span aria-hidden="true">{"\u2192"}</span></button>
         <div className={styles.row}>
           <button type="button" className={styles.link} onClick={() => { setStep('phone'); setError(null); setResent(false) }}>Use a different number</button>
           <button type="button" className={styles.link} disabled={busy} onClick={() => sendCode()}>Send a new code</button>
@@ -82,7 +82,7 @@ export function LoginForm({ notice, next }: { notice?: string | null; next?: str
           placeholder="(555) 000-0000" value={phone} onChange={(ev) => setPhone(formatUs(ev.target.value))} />
       </div>
       {error && <p className={styles.error}>{error}</p>}
-      <button className={styles.button} type="submit" disabled={busy || phone.replace(/\D/g, '').length < 10}>{busy ? 'sending\u2026' : 'send code'} <span aria-hidden="true">{"\u2192"}</span></button>
+      <button className={styles.button} type="submit" disabled={busy || phone.replace(/\D/g, '').length < 10}>{busy ? 'Sending\u2026' : 'Send code'} <span aria-hidden="true">{"\u2192"}</span></button>
       <p className={styles.fine}>Use the number you text Dinghy from. See our <Link href="/privacy">privacy policy</Link>.</p>
       <p className={styles.divider}>New to Dinghy? It&rsquo;s invite-only for now. <Link href="/#waitlist">Get on the list</Link>. If you have an invite code, text it to the Dinghy number you were given.</p>
     </form>

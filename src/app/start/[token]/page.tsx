@@ -37,7 +37,7 @@ export default async function StartPage({ params }: { params: Promise<{ token: s
         <p className={styles.eyebrow}>Or skip Google</p>
         <p className={styles.intro}>Choose a first request, or write your own. It opens in Messages to your personal Dinghy number. Edit before sending from the phone you signed up with. You can connect Google any time in the chat.</p>
         <div className={styles.choices}>
-          {START_TASKS.map((task) => <StartButton key={task.label} href={startSmsLink(line, task.text)} label={task.label} />)}
+          {START_TASKS.map((task) => <StartButton key={task.label} href={startSmsLink(line, task.text)} label={task.label} secondary />)}
         </div>
         <p className={styles.fallback}>If the button doesn’t open Messages, copy this number and text it yourself:<br /><a href={`tel:${line}`}>{prettyPhone(line)}</a></p>
         <p className={styles.fine}>Your first text starts the conversation. There’s no invite code.</p>

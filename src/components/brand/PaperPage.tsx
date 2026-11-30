@@ -37,7 +37,7 @@ export function PaperPage({
       </div>
       <a className={styles.brand} href="https://www.getdinghy.sh">
         <Image src="/icon-192.png" alt="" width={28} height={28} />
-        dinghy
+        Dinghy
       </a>
       <div className={styles.card}>
         <div className={styles.top}>

@@ -1,6 +1,6 @@
 .label {
   font-family: var(--font-dmmono), ui-monospace, monospace; font-weight: 500;
-  font-size: 10.5px; letter-spacing: 0.16em; text-transform: uppercase; color: #C8583A;
+  font-size: 10.5px; letter-spacing: 0.16em; text-transform: uppercase; color: #B3472B;
 }
 .title {
   margin: 10px 0 4px;
@@ -8,14 +8,14 @@
   font-weight: 520; font-variation-settings: 'SOFT' 100, 'WONK' 0;
   font-size: 34px; line-height: 1.05; letter-spacing: -0.02em; color: #0E1A33;
 }
-.title em { font-style: italic; font-weight: 400; font-variation-settings: 'SOFT' 100, 'WONK' 1; color: #C8583A; }
-.meta { margin: 0; font-size: 15px; color: rgba(14, 26, 51, 0.65); }
+.title em { font-style: italic; font-weight: 400; font-variation-settings: 'SOFT' 100, 'WONK' 1; color: #B3472B; }
+.meta { margin: 0; font-size: 15px; color: rgba(14, 26, 51, 0.68); }
 .flash { margin: 18px 0 0; padding: 11px 14px; border-radius: 12px; background: #E5EEDD; color: #2F5130; font-size: 14px; }
 .section { margin-top: 30px; }
 .h2 {
   margin: 0 0 10px;
   font-family: var(--font-dmmono), ui-monospace, monospace; font-weight: 500;
-  font-size: 10.5px; letter-spacing: 0.16em; text-transform: uppercase; color: rgba(14, 26, 51, 0.55);
+  font-size: 10.5px; letter-spacing: 0.16em; text-transform: uppercase; color: rgba(14, 26, 51, 0.66);
 }
 .list { list-style: none; margin: 0; padding: 0; border-radius: 16px; background: #FFFFFF; box-shadow: inset 0 0 0 1px rgba(14, 26, 51, 0.1); }
 .item { display: flex; align-items: center; gap: 14px; padding: 14px 16px; }
@@ -46,3 +46,12 @@
 .cta:hover { background: #1B2A4A; }
 .back { display: inline-block; margin-bottom: 20px; color: #0e1a33; font-size: 14px; }
 .savedBody { white-space: pre-wrap; overflow-wrap: anywhere; font: 15px/1.8 var(--font-schibsted), sans-serif; margin-top: 28px; }
+.erasureCard { padding: 16px; border-radius: 16px; background: #FFFFFF; box-shadow: inset 0 0 0 1px rgba(14, 26, 51, 0.1); display: flex; flex-direction: column; gap: 12px; }
+.erasureForm { display: flex; flex-direction: column; gap: 10px; }
+.erasureField { height: 44px; padding: 0 14px; border-radius: 10px; border: 1px solid rgba(14, 26, 51, 0.22); background: #FBF6EE; color: #0E1A33; font-family: var(--font-dmmono), ui-monospace, monospace; font-size: 14px; }
+.erasureActions { display: flex; flex-wrap: wrap; gap: 10px; }
+.dangerOutline { min-height: 40px; padding: 0 16px; border-radius: 999px; border: 1px solid rgba(179, 71, 43, 0.45); background: transparent; color: #9A341C; font-size: 13.5px; font-weight: 500; cursor: pointer; }
+.dangerOutline:hover:not(:disabled) { background: rgba(179, 71, 43, 0.08); }
+.dangerSolid { min-height: 40px; padding: 0 16px; border-radius: 999px; border: 0; background: #9A341C; color: #FBF6EE; font-size: 13.5px; font-weight: 500; cursor: pointer; }
+.dangerSolid:disabled, .dangerOutline:disabled { opacity: 0.45; cursor: not-allowed; }
+.erasureStatus { margin: 0; padding: 10px 12px; border-radius: 10px; background: #F1E8DA; color: #0E1A33; font-size: 13.5px; }

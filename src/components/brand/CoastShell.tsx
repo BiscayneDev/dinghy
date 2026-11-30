@@ -26,7 +26,7 @@ export function CoastShell({
       <nav className={styles.nav}>
         <Link href="/" className={styles.brand}>
           <Image src="/icon-192.png" alt="" width={30} height={30} />
-          dinghy
+          Dinghy
         </Link>
         {right}
       </nav>

@@ -5,8 +5,8 @@ import { normalizeEmail, normalizeName, normalizePhone, normalizeTwitterHandle }
 
 const inputStyle: CSSProperties = {
   flex: '1 1 220px', minWidth: 0, height: '48px',
-  border: 'none', boxShadow: 'inset 0 0 0 1px rgba(200,210,235,0.2)', borderRadius: '999px',
-  padding: '0 20px', fontFamily: 'var(--sans)', fontSize: '15px',
+  border: 'none', boxShadow: 'inset 0 0 0 1px rgba(200,210,235,0.24)', borderRadius: '12px',
+  padding: '0 16px', fontFamily: 'var(--sans)', fontSize: '15px',
   color: 'var(--shell)', background: 'var(--abyss)', outline: 'none',
 }
 
@@ -75,7 +75,7 @@ export function WaitlistSection() {
     return (
       <div style={{
         display: 'inline-flex', alignItems: 'center', gap: '10px', minHeight: '48px',
-        boxShadow: 'inset 0 0 0 1px rgba(242,163,128,0.35)', borderRadius: '999px',
+        boxShadow: 'inset 0 0 0 1px rgba(242,163,128,0.35)', borderRadius: '12px',
         background: 'rgba(242,163,128,0.08)', padding: '0 22px',
         fontFamily: 'var(--sans)', fontSize: '15px', color: 'var(--shell)',
       }}>
@@ -88,9 +88,10 @@ export function WaitlistSection() {
   }
 
   return (
-    <form onSubmit={handleSubmit} style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+    <form onSubmit={handleSubmit} style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
       <input
         type="text"
+        className="wl-input"
         required
         autoComplete="name"
         aria-label="Name"
@@ -103,6 +104,7 @@ export function WaitlistSection() {
       />
       <input
         type="tel"
+        className="wl-input"
         autoComplete="tel"
         inputMode="tel"
         aria-label="Mobile number"
@@ -115,6 +117,7 @@ export function WaitlistSection() {
       />
       <input
         type="text"
+        className="wl-input"
         autoComplete="off"
         autoCapitalize="none"
         spellCheck={false}
@@ -127,6 +130,7 @@ export function WaitlistSection() {
       />
       <input
         type="email"
+        className="wl-input"
         required
         autoComplete="email"
         aria-label="Email"
@@ -141,7 +145,7 @@ export function WaitlistSection() {
         className="wl-btn"
         disabled={status === 'loading'}
         style={{
-          flex: '0 0 auto', height: '48px', padding: '0 26px', borderRadius: '999px',
+          flex: '1 1 200px', height: '48px', padding: '0 26px', borderRadius: '999px',
           fontFamily: 'var(--sans)', fontWeight: 500, fontSize: '15px',
           color: 'var(--abyss)', background: '#F6EFE4', border: 'none',
           cursor: status === 'loading' ? 'wait' : 'pointer',
@@ -149,10 +153,10 @@ export function WaitlistSection() {
           transition: 'background .2s ease',
         }}
       >
-        {status === 'loading' ? 'Joining…' : 'Join the waitlist'}
+        {status === 'loading' ? 'Joining…' : 'Request beta access'}
       </button>
-      <p style={{ width: '100%', fontFamily: 'var(--sans)', fontSize: '12px', color: 'rgba(200,210,235,0.55)', marginTop: '2px' }}>
-        Use the phone you&apos;ll text Dinghy from. Your invite comes by email with your own number to text. No spam.
+      <p style={{ width: '100%', fontFamily: 'var(--sans)', fontSize: '13px', color: 'rgba(200,210,235,0.74)', marginTop: '4px' }}>
+        Use the phone you&apos;ll text Dinghy from. Your invite arrives by email with your personal Dinghy number. No spam.
       </p>
       {status === 'error' && (
         <p style={{ width: '100%', fontFamily: 'var(--sans)', fontSize: '14px', color: 'var(--ember)', marginTop: '4px' }}>
