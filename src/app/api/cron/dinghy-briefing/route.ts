@@ -27,7 +27,8 @@ import { google } from 'googleapis'
 import { createServerClient } from '@/lib/supabase/server'
 import { getAuthedClient } from '@/lib/integrations/google'
 import { getSpectrumApp, getImessage } from '@/lib/spectrum/app'
-import { IMESSAGE_READ_TOOLS, loadImessageToolContext } from '@/lib/spectrum/imessage-tools'
+import { loadImessageToolContext } from '@/lib/spectrum/imessage-tools'
+import { buildFounderBriefConfig, loadFounderDockBrief } from '@/lib/spectrum/founder-brief'
 import { isBriefingEnabled, briefingForceKey, clearBriefingForce, MUTE_FOOTER } from '@/lib/spectrum/briefing'
 import { briefRequestKey, claimBrief, enqueueBriefAtomic, releaseBrief } from '@/lib/spectrum/brief-claim'
 import { markOutboxSent } from '@/lib/spectrum/outbox'
@@ -196,21 +197,21 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
                 timeZone: timezone,
             })
             // Weather where they are: fresh shared pin, else home place.
-            const loc = await briefLocation(ctx.userId).catch(() => null)
+            const [loc, dock] = await Promise.all([
+                briefLocation(ctx.userId).catch(() => null),
+                loadFounderDockBrief(chatGuid),
+            ])
             const weather = loc ? await cardWeather(loc.lat, loc.lon, loc.label) : null
 
-            const ask =
-                `Morning briefing for ${today}. Use your tools: today's calendar, ` +
-                'unread email (count + the couple that actually look important)' +
-                (isOwner && waitlistCount !== null
-                    ? `, and this product note: the Dinghy waitlist is at ${waitlistCount} signups`
-                    : '') +
-                (weather
-                    ? `. Weather is already on the card (${weather.temp}°F, ${weather.sky} in ${weather.place}, high ${weather.high}, ` +
-                      `${weather.rain ?? 0}% rain), so don't repeat numbers; the opener can nod to the sky`
-                    : '') +
-                '. ' +
-                BRIEF_JSON_SPEC
+            const { ask, tools: briefTools, capabilities: briefCaps } = buildFounderBriefConfig({
+                ctx,
+                today,
+                isOwner,
+                waitlistCount,
+                weather,
+                dock,
+                briefJsonSpec: BRIEF_JSON_SPEC,
+            })
 
             const usage: GatewayUsage[] = []
             const { reply } = await chatWithTools(
@@ -223,10 +224,10 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
                     facts,
                     // The briefing is Google data by definition: private route from the first call.
                     startTainted: true,
-                    capabilities: {google:true,wallet:false,googleReadOnly:true,googleConnect:false},
+                    capabilities: briefCaps,
                     onUsage: (u: GatewayUsage) => usage.push(u),
                 },
-                IMESSAGE_READ_TOOLS,
+                briefTools,
                 ctx
             )
             // Briefings count toward the daily allowance like any other work.

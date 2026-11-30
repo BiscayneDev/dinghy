@@ -26,7 +26,7 @@ export const BRIEF_JSON_SPEC =
     '{"opener": "one short first-person line in your voice, lowercase, no emoji", ' +
     '"accent": "optional 2-4 words that finish the opener, shown in italic", ' +
     '"on_deck": [{"when": "9:30 am | all day", "what": "event or date", "note": "optional short nudge"}], ' +
-    '"worth": [{"tag": "one word like reply, receipt, invite, bill", "from": "sender name", "what": "what it is, under 8 words"}], ' +
+    '"worth": [{"tag": "one word like reply, pr, ci, dock, receipt, invite, bill", "from": "sender, repo or agent name", "what": "what it is, under 8 words"}], ' +
     '"rest": {"count": number of other unread, "from": ["up to 3 sender names, lowercase"]}, ' +
     '"text": "the same brief as one short plain text message, your voice"}. ' +
     'At most 4 on_deck items and 3 worth items. Empty arrays are fine on a quiet day.'
