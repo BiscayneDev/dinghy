@@ -1,5 +1,4 @@
 import Image from 'next/image'
-import { Anchor } from './Scene'
 import styles from './PaperPage.module.css'
 import LocalTimezoneAction from './LocalTimezoneAction'
 
@@ -41,7 +40,6 @@ export function PaperPage({
       </a>
       <div className={styles.card}>
         <div className={styles.top}>
-          <Anchor size={20} />
           <span className={styles.label}>{label}</span>
         </div>
         <h1 className={styles.title}>

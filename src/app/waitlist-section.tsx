@@ -145,7 +145,7 @@ export function WaitlistSection() {
         className="wl-btn"
         disabled={status === 'loading'}
         style={{
-          flex: '1 1 200px', height: '48px', padding: '0 26px', borderRadius: '999px',
+          flex: '0 0 auto', height: '48px', padding: '0 28px', borderRadius: '999px',
           fontFamily: 'var(--sans)', fontWeight: 500, fontSize: '15px',
           color: 'var(--abyss)', background: '#F6EFE4', border: 'none',
           cursor: status === 'loading' ? 'wait' : 'pointer',
