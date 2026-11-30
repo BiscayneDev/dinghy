@@ -301,6 +301,7 @@ const UpdateEventInput = z.object({
   description: z.string().optional(),
   location: z.string().optional(),
   calendarId: z.string().optional().default('primary'),
+  sendUpdates: z.enum(['all', 'externalOnly', 'none']).optional(),
 })
 
 export const gcalUpdateEvent: Tool = {
@@ -334,6 +335,7 @@ export const gcalUpdateEvent: Tool = {
       const res = await cal.events.patch({
         calendarId: parsed.calendarId,
         eventId: parsed.eventId,
+        ...(parsed.sendUpdates ? { sendUpdates: parsed.sendUpdates } : {}),
         requestBody: body,
       })
 
@@ -353,6 +355,7 @@ export const gcalUpdateEvent: Tool = {
 const DeleteEventInput = z.object({
   eventId: z.string().describe('Event ID to delete'),
   calendarId: z.string().optional().default('primary'),
+  sendUpdates: z.enum(['all', 'externalOnly', 'none']).optional(),
 })
 
 export const gcalDeleteEvent: Tool = {
@@ -374,6 +377,7 @@ export const gcalDeleteEvent: Tool = {
       await cal.events.delete({
         calendarId: parsed.calendarId,
         eventId: parsed.eventId,
+        ...(parsed.sendUpdates ? { sendUpdates: parsed.sendUpdates } : {}),
       })
 
       return { success: true, data: { deleted: true } }

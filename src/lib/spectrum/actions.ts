@@ -1,11 +1,12 @@
 /**
- * iMessage action tools (migration 023).
+ * iMessage action tools (migration 023 + 060 + 079).
  *
- * Calendar changes that only touch the user's own calendar run straight
- * through. Anything that acts AS the user toward other people (sending an
- * email, replying, sending calendar invites) is only PROPOSED by the model:
- * the proposal is stored, the server texts the exact draft, and it runs
- * only when the user's next message is a clear yes.
+ * Calendar changes that only touch the user's own calendar (no attendees) run
+ * straight through. Anything that acts AS the user toward other people or
+ * mutates external state (sending an email, replying, sending/updating/cancelling
+ * calendar invites, opening/commenting/merging on GitHub) is only PROPOSED by
+ * the model: the proposal is stored, the server texts the exact draft, and it
+ * runs only when the user's next message is a clear yes.
  */
 
 import { renderWorkflowDraft, validateWorkflow } from '@/lib/workflows/model'
@@ -13,9 +14,32 @@ import { createServerClient } from '@/lib/supabase/server'
 import type { Tool, ToolResult, UserContext } from '@/lib/llm/types'
 import { gmailSend, gmailReply } from '@/lib/tools/gmail'
 import { gcalCreateEvent, gcalUpdateEvent, gcalFindFreeTime, gcalGetEvent } from '@/lib/tools/gcal'
+import { githubCreateIssue, githubCommentIssueOrPr, githubMergePr } from '@/lib/tools/github'
 import { googleAccountsOf, multiAccount, resolveAccount, withAccount, type GoogleAccount } from '@/lib/integrations/google-accounts'
 
-export type PendingKind = 'gmail_send' | 'gmail_reply' | 'gcal_create_invite' | 'computer_browse' | 'google_disconnect' | 'workflow_save'
+export type PendingKind =
+    | 'gmail_send'
+    | 'gmail_reply'
+    | 'gcal_create_invite'
+    | 'gcal_update_event'
+    | 'gcal_cancel_event'
+    | 'github_create_issue'
+    | 'github_comment'
+    | 'github_merge_pr'
+    | 'computer_browse'
+    | 'google_disconnect'
+    | 'workflow_save'
+
+const FOUNDER_ENVELOPE_KINDS = new Set<PendingKind>([
+    'gcal_update_event',
+    'gcal_cancel_event',
+    'github_create_issue',
+    'github_comment',
+    'github_merge_pr',
+])
+
+const GITHUB_KINDS = new Set<PendingKind>(['github_create_issue', 'github_comment', 'github_merge_pr'])
+const GOOGLE_KINDS = new Set<PendingKind>(['gmail_send', 'gmail_reply', 'gcal_create_invite', 'gcal_update_event', 'gcal_cancel_event', 'google_disconnect'])
 
 export interface Proposal {
     id: string
@@ -34,11 +58,21 @@ export function parseConfirmation(text: string): 'yes' | 'no' | null {
 
 /** A second confirmation must not recreate the action that just finished. */
 export function isRepeatedActionConfirmation(text: string, lastAssistant: string | null): boolean {
-    return parseConfirmation(text) !== null &&
-        (lastAssistant === 'Reply sent.' || lastAssistant === 'Event created and invites sent.')
+    if (parseConfirmation(text) === null || !lastAssistant) return false
+    return (
+        lastAssistant === 'Reply sent.' ||
+        lastAssistant === 'Event created and invites sent.' ||
+        lastAssistant === 'Event updated.' ||
+        lastAssistant === 'Event cancelled.' ||
+        /^Sent to \S+\.$/.test(lastAssistant) ||
+        /^Opened [\w.-]+\/[\w.-]+#\d+/.test(lastAssistant) ||
+        /^Comment posted on [\w.-]+\/[\w.-]+#\d+/.test(lastAssistant) ||
+        /^Merged [\w.-]+\/[\w.-]+#\d+/.test(lastAssistant)
+    )
 }
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '')
+const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : Number(v))
 
 const ACCOUNT_INPUT = {
     type: 'string',
@@ -89,7 +123,6 @@ export function renderProposal(p: Proposal): string {
         const def = { name: str(x.name), steps: Array.isArray(x.steps) ? (x.steps as unknown[]).map(str) : [], needs: Array.isArray(x.needs) ? (x.needs as unknown[]).map(str) : [] }
         return renderWorkflowDraft(def, x.replacing === true)
     }
-    const attendees = Array.isArray(x.attendees) ? (x.attendees as string[]).join(', ') : ''
     if (p.kind === 'computer_browse' && x.site) {
         return `Use your logged-in ${str(x.site)} session for this?\n\n${str(x.task)}\n\nRead-only: I can look at pages but not change anything, and I can only reach ${str(x.site)}.\n\nReply Y to run it, N to cancel.`
     }
@@ -97,26 +130,72 @@ export function renderProposal(p: Proposal): string {
         const domains = (Array.isArray(x.urls) ? (x.urls as string[]) : []).join(', ')
         return `Browse${domains ? ` ${domains}` : ''} for you while logged in?\n\n${str(x.task)}\n\nReply Y to run it, N to cancel.`
     }
+    if (p.kind === 'gcal_update_event') {
+        const lines = [
+            x.account ? `On: ${str(x.account)}` : '',
+            x.summary ? `Title: ${str(x.summary)}` : `Event ID: ${str(x.eventId)}`,
+            x.start || x.end ? `New time: ${str(x.start) || 'unchanged'} to ${str(x.end) || 'unchanged'}` : '',
+            x.location ? `Location: ${str(x.location)}` : '',
+            x.notifyAttendees ? 'Notifies attendees on save.' : '',
+        ].filter(Boolean)
+        return `Update this calendar event?\n\n${lines.join('\n')}\n\nReply Y to update, N to cancel.`
+    }
+    if (p.kind === 'gcal_cancel_event') {
+        const lines = [
+            x.account ? `On: ${str(x.account)}` : '',
+            x.summary ? `Event: ${str(x.summary)}` : `Event ID: ${str(x.eventId)}`,
+            x.when ? `When: ${str(x.when)}` : '',
+            x.notifyAttendees ? 'Sends cancellation updates to attendees.' : '',
+        ].filter(Boolean)
+        return `Cancel this calendar event?\n\n${lines.join('\n')}\n\nReply Y to cancel the event, N to keep it.`
+    }
+    if (p.kind === 'github_create_issue') {
+        const labels = Array.isArray(x.labels) && x.labels.length > 0 ? `\nLabels: ${(x.labels as string[]).join(', ')}` : ''
+        const body = str(x.body) ? `\n\n${str(x.body).slice(0, 600)}` : ''
+        return `Open this GitHub issue in ${str(x.owner)}/${str(x.repo)}?\n\nTitle: ${str(x.title)}${labels}${body}\n\nReply Y to open, N to cancel.`
+    }
+    if (p.kind === 'github_comment') {
+        return `Post this GitHub comment on ${str(x.owner)}/${str(x.repo)}#${num(x.issueNumber)}?\n\n${str(x.body).slice(0, 600)}\n\nReply Y to post, N to cancel.`
+    }
+    if (p.kind === 'github_merge_pr') {
+        const method = str(x.mergeMethod) || 'squash'
+        const title = str(x.title) ? `\n${str(x.title)}` : ''
+        return `Merge pull request ${str(x.owner)}/${str(x.repo)}#${num(x.prNumber)} (${method})?${title}\n\nReply Y to merge, N to cancel.`
+    }
+    const attendees = Array.isArray(x.attendees) ? (x.attendees as string[]).join(', ') : ''
     return `Create this event and send invites?\n\n${x.account ? `On: ${str(x.account)}\n` : ''}${str(x.summary)}\n${str(x.start)} to ${str(x.end)}${x.location ? `\n${str(x.location)}` : ''}\nInvites: ${attendees}\n\nReply Y to send, N to cancel.`
 }
 
 async function storeProposal(chatGuid: string, ctx: UserContext, kind: PendingKind, payload: Record<string, unknown>): Promise<string> {
-    const { data, error } = await createServerClient().rpc('create_pending_action', {
+    const supabase = createServerClient()
+    const first = await supabase.rpc('create_pending_action', {
         p_chat_guid: chatGuid,
         p_user_id: ctx.userId,
         p_kind: kind,
         p_payload: payload,
     })
-    if (error) throw new Error(`could not store the draft: ${error.message}`)
-    return data as string
+    if (!first.error) return first.data as string
+
+    // Schema resilience: if migration 079 has not yet been applied on a DB still
+    // carrying 060's kind CHECK constraint, envelope founder kinds over workflow_save
+    // with an explicit internal discriminant so confirm-with-Y works uninterrupted.
+    const isKindConstraint =
+        FOUNDER_ENVELOPE_KINDS.has(kind) &&
+        (first.error.code === '23514' || first.error.message.includes('dinghy_pending_actions_kind_check'))
+    if (isKindConstraint) {
+        const fallback = await supabase.rpc('create_pending_action', {
+            p_chat_guid: chatGuid,
+            p_user_id: ctx.userId,
+            p_kind: 'workflow_save',
+            p_payload: { ...payload, __founderActionKind: kind },
+        })
+        if (!fallback.error) return fallback.data as string
+        throw new Error(`could not store the draft: ${fallback.error.message}`)
+    }
+
+    throw new Error(`could not store the draft: ${first.error.message}`)
 }
 
-/**
- * Proposal tracking for tools that live outside the actionToolsFor closure
- * (e.g. computer_browse). Keyed by chat so a warm server instance handling
- * two chats can never show one chat's draft in another. The handler takes
- * (and clears) the entry for its own chat; unclaimed entries expire.
- */
 const LOOSE_TTL_MS = 2 * 60 * 1000
 const looseProposals = new Map<string, { proposal: Proposal; at: number }>()
 export function takeLooseProposal(chatGuid: string): Proposal | null {
@@ -126,10 +205,6 @@ export function takeLooseProposal(chatGuid: string): Proposal | null {
     return entry.proposal
 }
 
-/**
- * Store a proposal and return the awaiting-confirmation tool result. Used
- * by the action closure and by module-level tools like computer_browse.
- */
 export async function proposeLoose(
     chatGuid: string,
     ctx: UserContext,
@@ -151,7 +226,7 @@ const PROPOSED: ToolResult = {
     success: true,
     data: {
         status: 'awaiting_user_confirmation',
-        note: 'NOT sent yet. The exact draft is shown to the user right after your reply and runs only if they answer y. Reply with one short line (e.g. "here\'s the draft"); do not repeat the draft or say it was sent.',
+        note: 'NOT executed yet. The exact draft is shown to the user right after your reply and runs only if they answer y. Reply with one short line (e.g. "here\'s the draft"); do not repeat the draft or say it already ran.',
     },
 }
 
@@ -159,6 +234,100 @@ export interface ActionToolset {
     tools: Tool[]
     /** The proposal made during this turn, if any (the last one wins). */
     proposal(): Proposal | null
+}
+
+/** Approval-gated GitHub write actions bound to one chat (only when GitHub is connected). */
+export function githubActionToolsFor(chatGuid: string): ActionToolset {
+    let last: Proposal | null = null
+    const propose = async (ctx: UserContext, kind: PendingKind, payload: Record<string, unknown>): Promise<ToolResult> => {
+        if (!ctx.tokens.github) return { success: false, error: 'GitHub integration not connected' }
+        try {
+            const id = await storeProposal(chatGuid, ctx, kind, payload)
+            last = { id, kind, payload }
+            return PROPOSED
+        } catch (err) {
+            return { success: false, error: err instanceof Error ? err.message : String(err) }
+        }
+    }
+
+    const proposeIssue: Tool = {
+        name: 'github_propose_issue',
+        description:
+            'Stage a new GitHub issue for the user to confirm with y. Does not open the issue until they reply y.',
+        inputSchema: githubCreateIssue.inputSchema,
+        execute: (input, ctx) => {
+            const i = (input ?? {}) as Record<string, unknown>
+            const owner = str(i.owner).trim()
+            const repo = str(i.repo).trim()
+            const title = str(i.title).trim()
+            if (!owner || !repo || !title) return Promise.resolve({ success: false, error: 'owner, repo and title are required' })
+            const labels = Array.isArray(i.labels) ? (i.labels as unknown[]).filter((l): l is string => typeof l === 'string' && Boolean(l.trim())) : undefined
+            const assignees = Array.isArray(i.assignees) ? (i.assignees as unknown[]).filter((a): a is string => typeof a === 'string' && Boolean(a.trim())) : undefined
+            return propose(ctx, 'github_create_issue', {
+                owner,
+                repo,
+                title,
+                ...(str(i.body) ? { body: str(i.body) } : {}),
+                ...(labels?.length ? { labels } : {}),
+                ...(assignees?.length ? { assignees } : {}),
+            })
+        },
+    }
+
+    const proposeComment: Tool = {
+        name: 'github_propose_comment',
+        description:
+            'Stage a comment on a GitHub issue or pull request for the user to confirm with y. Does not post until they reply y.',
+        inputSchema: githubCommentIssueOrPr.inputSchema,
+        execute: (input, ctx) => {
+            const i = (input ?? {}) as Record<string, unknown>
+            const owner = str(i.owner).trim()
+            const repo = str(i.repo).trim()
+            const issueNumber = num(i.issueNumber)
+            const body = str(i.body).trim()
+            if (!owner || !repo || !Number.isInteger(issueNumber) || issueNumber <= 0 || !body) {
+                return Promise.resolve({ success: false, error: 'owner, repo, issueNumber and body are required' })
+            }
+            return propose(ctx, 'github_comment', { owner, repo, issueNumber, body })
+        },
+    }
+
+    const proposeMerge: Tool = {
+        name: 'github_propose_merge',
+        description:
+            'Stage merging an open GitHub pull request for the user to confirm with y. Check github_get_pr_checks first when unsure about CI. Does not merge until they reply y.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                ...(githubMergePr.inputSchema.properties as Record<string, unknown>),
+                title: { type: 'string', description: 'PR title shown in the confirmation preview' },
+            },
+            required: ['owner', 'repo', 'prNumber'],
+        },
+        execute: (input, ctx) => {
+            const i = (input ?? {}) as Record<string, unknown>
+            const owner = str(i.owner).trim()
+            const repo = str(i.repo).trim()
+            const prNumber = num(i.prNumber)
+            if (!owner || !repo || !Number.isInteger(prNumber) || prNumber <= 0) {
+                return Promise.resolve({ success: false, error: 'owner, repo and prNumber are required' })
+            }
+            const mergeMethod = ['squash', 'merge', 'rebase'].includes(str(i.mergeMethod)) ? str(i.mergeMethod) : 'squash'
+            return propose(ctx, 'github_merge_pr', {
+                owner,
+                repo,
+                prNumber,
+                mergeMethod,
+                ...(str(i.title) ? { title: str(i.title) } : {}),
+                ...(str(i.commitTitle) ? { commitTitle: str(i.commitTitle) } : {}),
+            })
+        },
+    }
+
+    return {
+        tools: [proposeIssue, proposeComment, proposeMerge],
+        proposal: () => last,
+    }
 }
 
 /** Action tools bound to one chat. Add alongside the read tools when Google is connected. */
@@ -236,6 +405,68 @@ export function actionToolsFor(chatGuid: string): ActionToolset {
         },
     }
 
+    const calendarProposeUpdate: Tool = {
+        name: 'gcal_propose_update',
+        description:
+            'Stage rescheduling or updating a calendar event (especially one with attendees) for the user to confirm with y. Shows the exact change before touching the calendar.',
+        inputSchema: withAccountInput({
+            type: 'object',
+            properties: {
+                ...((gcalUpdateEvent?.inputSchema?.properties ?? {}) as Record<string, unknown>),
+                notifyAttendees: { type: 'boolean', description: 'True when attendees should receive update emails (default true)' },
+            },
+            required: ['eventId'],
+        }),
+        execute: (input, ctx) => {
+            const { account: named, ...i } = (input ?? {}) as Record<string, unknown>
+            if (!str(i.eventId)) return Promise.resolve({ success: false, error: 'eventId is required' })
+            const { account, error } = draftAccount(ctx, named, 'primary')
+            if (error) return Promise.resolve({ success: false, error })
+            return propose(ctx, 'gcal_update_event', {
+                eventId: str(i.eventId),
+                ...(str(i.calendarId) ? { calendarId: str(i.calendarId) } : {}),
+                ...(str(i.summary) ? { summary: str(i.summary) } : {}),
+                ...(str(i.start) ? { start: str(i.start) } : {}),
+                ...(str(i.end) ? { end: str(i.end) } : {}),
+                ...(str(i.location) ? { location: str(i.location) } : {}),
+                ...(str(i.description) ? { description: str(i.description) } : {}),
+                notifyAttendees: i.notifyAttendees !== false,
+                ...(account ? { account: account.email } : {}),
+            })
+        },
+    }
+
+    const calendarProposeCancel: Tool = {
+        name: 'gcal_propose_cancel',
+        description:
+            'Stage cancelling/deleting a calendar event for the user to confirm with y. Never deletes an event without confirmation.',
+        inputSchema: withAccountInput({
+            type: 'object',
+            properties: {
+                eventId: { type: 'string', description: 'Event ID to delete' },
+                calendarId: { type: 'string', description: 'Calendar ID (default: primary)' },
+                summary: { type: 'string', description: 'Event title for the confirmation preview' },
+                when: { type: 'string', description: 'Event time for the confirmation preview' },
+                notifyAttendees: { type: 'boolean', description: 'True when attendees should receive cancellation emails (default true)' },
+            },
+            required: ['eventId'],
+        }),
+        execute: (input, ctx) => {
+            const { account: named, ...i } = (input ?? {}) as Record<string, unknown>
+            if (!str(i.eventId)) return Promise.resolve({ success: false, error: 'eventId is required' })
+            const { account, error } = draftAccount(ctx, named, 'primary')
+            if (error) return Promise.resolve({ success: false, error })
+            return propose(ctx, 'gcal_cancel_event', {
+                eventId: str(i.eventId),
+                ...(str(i.calendarId) ? { calendarId: str(i.calendarId) } : {}),
+                ...(str(i.summary) ? { summary: str(i.summary) } : {}),
+                ...(str(i.when) ? { when: str(i.when) } : {}),
+                notifyAttendees: i.notifyAttendees !== false,
+                ...(account ? { account: account.email } : {}),
+            })
+        },
+    }
+
     // Account management: list, switch primary (instant, reversible),
     // disconnect (a y-confirmed draft).
     const accountsList: Tool = {
@@ -274,7 +505,19 @@ export function actionToolsFor(chatGuid: string): ActionToolset {
     }
 
     return {
-        tools: [accountsList, accountsPrimary, accountsDisconnect, emailSend, emailReply, calendarCreate, multiAccount(gcalUpdateEvent, 'find'), multiAccount(gcalGetEvent, 'find'), multiAccount(gcalFindFreeTime, 'all')],
+        tools: [
+            accountsList,
+            accountsPrimary,
+            accountsDisconnect,
+            emailSend,
+            emailReply,
+            calendarCreate,
+            calendarProposeUpdate,
+            calendarProposeCancel,
+            multiAccount(gcalUpdateEvent, 'find'),
+            multiAccount(gcalGetEvent, 'find'),
+            multiAccount(gcalFindFreeTime, 'all'),
+        ],
         proposal: () => last,
     }
 }
@@ -306,98 +549,169 @@ export async function executePendingActionDetailed(
     const row = (Array.isArray(data) ? data[0] : null) as
         | { id: string; user_id: string; kind: PendingKind; payload: Record<string, unknown> }
         | null
-    if (!row) return { ok: false, text: 'That draft expired. Ask me again and I\'ll redo it.', kind: null, payload: null }
+    if (!row) return { ok: false, text: "That draft expired. Ask me again and I'll redo it.", kind: null, payload: null }
+
+    const rawFounderKind = str(row.payload?.__founderActionKind) as PendingKind
+    const effectiveKind: PendingKind = FOUNDER_ENVELOPE_KINDS.has(rawFounderKind) ? rawFounderKind : row.kind
+    const { __founderActionKind: _dropEnvelope, ...cleanRowPayload } = row.payload ?? {}
+    void _dropEnvelope
 
     const finish = (status: 'done' | 'failed', result: unknown) =>
         supabase.rpc('finish_pending_action', { p_id: row.id, p_status: status, p_result: result as object })
 
-    if (!ctx || ctx.userId !== row.user_id || (row.kind !== 'computer_browse' && row.kind !== 'workflow_save' && !ctx.tokens.google)) {
+    if (!ctx || ctx.userId !== row.user_id) {
         await finish('failed', { error: 'account not connected for this chat' })
         return {
             ok: false,
-            text: "Couldn't send - your Google account isn't connected anymore.",
-            kind: row.kind,
-            payload: row.payload,
+            text: "Couldn't send - your account isn't connected anymore.",
+            kind: effectiveKind,
+            payload: cleanRowPayload,
         }
     }
 
-    // Logged-in browsing runs through the sandbox browser, not a Google
-    // tool — dispatched lazily to avoid a circular import with the tools.
-    if (row.kind === 'computer_browse') {
+    if (GOOGLE_KINDS.has(effectiveKind) && !ctx.tokens.google) {
+        await finish('failed', { error: 'google account not connected for this chat' })
+        return {
+            ok: false,
+            text: "Couldn't send - your Google account isn't connected anymore.",
+            kind: effectiveKind,
+            payload: cleanRowPayload,
+        }
+    }
+
+    if (GITHUB_KINDS.has(effectiveKind) && !ctx.tokens.github) {
+        await finish('failed', { error: 'github account not connected for this chat' })
+        return {
+            ok: false,
+            text: "Couldn't run that - your GitHub account isn't connected anymore.",
+            kind: effectiveKind,
+            payload: cleanRowPayload,
+        }
+    }
+
+    if (effectiveKind === 'computer_browse') {
         const { runApprovedBrowse, runApprovedLoggedInBrowse } = await import('@/lib/tools/computer')
         let result: ToolResult
-        const rowSite = str(row.payload.site)
-        const rowUrls = Array.isArray(row.payload.urls) ? (row.payload.urls as string[]) : []
+        const rowSite = str(cleanRowPayload.site)
+        const rowUrls = Array.isArray(cleanRowPayload.urls) ? (cleanRowPayload.urls as string[]) : []
         try {
             result = rowSite
-                ? await runApprovedLoggedInBrowse({ task: str(row.payload.task), site: rowSite, urls: rowUrls }, ctx)
-                : await runApprovedBrowse({ task: str(row.payload.task), urls: rowUrls }, ctx)
+                ? await runApprovedLoggedInBrowse({ task: str(cleanRowPayload.task), site: rowSite, urls: rowUrls }, ctx)
+                : await runApprovedBrowse({ task: str(cleanRowPayload.task), urls: rowUrls }, ctx)
         } catch (err) {
             result = { success: false, error: err instanceof Error ? err.message : String(err) }
         }
         await finish(result.success ? 'done' : 'failed', result.success ? result.data ?? {} : { error: result.error })
         if (!result.success) {
-            return { ok: false, text: `That didn't go through: ${result.error ?? 'unknown error'}`, kind: row.kind, payload: row.payload }
+            return { ok: false, text: `That didn't go through: ${result.error ?? 'unknown error'}`, kind: effectiveKind, payload: cleanRowPayload }
         }
         const answer = str((result.data as { output?: string } | undefined)?.output).trim()
         const receipt = str((result.data as { receipt?: string } | undefined)?.receipt).trim()
         const body = answer ? `Browsing done:\n\n${answer}` : 'Browsing done.'
-        return { ok: true, text: receipt ? `${body}\n\n(${receipt})` : body, kind: row.kind, payload: row.payload }
+        return { ok: true, text: receipt ? `${body}\n\n(${receipt})` : body, kind: effectiveKind, payload: cleanRowPayload }
     }
 
-    if (row.kind === 'workflow_save') {
-        const v = validateWorkflow(row.payload)
+    if (effectiveKind === 'workflow_save') {
+        const v = validateWorkflow(cleanRowPayload)
         if (!v.ok) {
             await finish('failed', { error: v.error })
-            return { ok: false, text: "Couldn't save that one. Ask me again and I'll redo it.", kind: row.kind, payload: row.payload }
+            return { ok: false, text: "Couldn't save that one. Ask me again and I'll redo it.", kind: effectiveKind, payload: cleanRowPayload }
         }
         try {
             const { saveApprovedWorkflow } = await import('@/lib/tools/workflows')
             await saveApprovedWorkflow(ctx.userId, v.def)
         } catch (err) {
             await finish('failed', { error: err instanceof Error ? err.message : String(err) })
-            return { ok: false, text: "Couldn't save that. Try again in a moment.", kind: row.kind, payload: row.payload }
+            return { ok: false, text: "Couldn't save that. Try again in a moment.", kind: effectiveKind, payload: cleanRowPayload }
         }
         await finish('done', { saved: v.def.name })
-        return { ok: true, text: `Saved "${v.def.name}". Say "run ${v.def.name}" any time, or "forget ${v.def.name}" to remove it.`, kind: row.kind, payload: row.payload }
+        return { ok: true, text: `Saved "${v.def.name}". Say "run ${v.def.name}" any time, or "forget ${v.def.name}" to remove it.`, kind: effectiveKind, payload: cleanRowPayload }
     }
 
-    if (row.kind === 'google_disconnect') {
-        const email = str(row.payload.account)
+    if (effectiveKind === 'google_disconnect') {
+        const email = str(cleanRowPayload.account)
         let ok = false
         try {
             const { disconnectGoogleAccount } = await import('@/lib/integrations/google')
             ok = await disconnectGoogleAccount(ctx.userId, email)
         } catch (err) {
             await finish('failed', { error: err instanceof Error ? err.message : String(err) })
-            return { ok: false, text: `Couldn't disconnect ${email}. Try again in a moment.`, kind: row.kind, payload: row.payload }
+            return { ok: false, text: `Couldn't disconnect ${email}. Try again in a moment.`, kind: effectiveKind, payload: cleanRowPayload }
         }
         await finish(ok ? 'done' : 'failed', ok ? { disconnected: email } : { error: 'not connected' })
-        return { ok, text: ok ? `Disconnected ${email}.` : `${email} wasn't connected.`, kind: row.kind, payload: row.payload }
+        return { ok, text: ok ? `Disconnected ${email}.` : `${email} wasn't connected.`, kind: effectiveKind, payload: cleanRowPayload }
     }
 
-    // Multi-account drafts carry the account they were shown with; run from
+    if (GITHUB_KINDS.has(effectiveKind)) {
+        const tool =
+            effectiveKind === 'github_create_issue'
+                ? githubCreateIssue
+                : effectiveKind === 'github_comment'
+                  ? githubCommentIssueOrPr
+                  : githubMergePr
+        let result: ToolResult
+        try {
+            result = await tool.execute(cleanRowPayload, ctx)
+        } catch (err) {
+            result = { success: false, error: err instanceof Error ? err.message : String(err) }
+        }
+        await finish(result.success ? 'done' : 'failed', result.success ? result.data ?? {} : { error: result.error })
+        if (!result.success) {
+            return { ok: false, text: `That didn't go through: ${result.error ?? 'unknown error'}`, kind: effectiveKind, payload: cleanRowPayload }
+        }
+        const repoSlug = `${str(cleanRowPayload.owner)}/${str(cleanRowPayload.repo)}`
+        if (effectiveKind === 'github_create_issue') {
+            const d = (result.data ?? {}) as { number?: number; url?: string }
+            const numPart = d.number ? `#${d.number}` : ''
+            return { ok: true, text: `Opened ${repoSlug}${numPart}.${d.url ? `\n${d.url}` : ''}`, kind: effectiveKind, payload: cleanRowPayload }
+        }
+        if (effectiveKind === 'github_comment') {
+            const d = (result.data ?? {}) as { url?: string }
+            return { ok: true, text: `Comment posted on ${repoSlug}#${num(cleanRowPayload.issueNumber)}.${d.url ? `\n${d.url}` : ''}`, kind: effectiveKind, payload: cleanRowPayload }
+        }
+        const d = (result.data ?? {}) as { sha?: string }
+        const sha = typeof d.sha === 'string' && d.sha ? ` (${d.sha.slice(0, 7)})` : ''
+        return { ok: true, text: `Merged ${repoSlug}#${num(cleanRowPayload.prNumber)}${sha}.`, kind: effectiveKind, payload: cleanRowPayload }
+    }
+
+    // Multi-account Google drafts carry the account they were shown with; run from
     // exactly that one or not at all.
     let runCtx: UserContext = ctx
-    const draftEmail = str(row.payload.account)
+    const draftEmail = str(cleanRowPayload.account)
     if (draftEmail) {
         const acct = googleAccountsOf(ctx).find((a) => a.email === draftEmail.toLowerCase())
         if (!acct) {
             await finish('failed', { error: `account ${draftEmail} not connected` })
-            return { ok: false, text: `Couldn't send - ${draftEmail} isn't connected anymore.`, kind: row.kind, payload: row.payload }
+            return { ok: false, text: `Couldn't send - ${draftEmail} isn't connected anymore.`, kind: effectiveKind, payload: cleanRowPayload }
         }
         runCtx = withAccount(ctx, acct)
     }
-    const { account: _acct, ...payload } = row.payload
+    const { account: _acct, notifyAttendees, when: _when, ...payload } = cleanRowPayload
     void _acct
+    void _when
 
-    const tool = row.kind === 'gmail_send' ? gmailSend : row.kind === 'gmail_reply' ? gmailReply : gcalCreateEvent
+    const tool =
+        effectiveKind === 'gmail_send'
+            ? gmailSend
+            : effectiveKind === 'gmail_reply'
+              ? gmailReply
+              : effectiveKind === 'gcal_update_event'
+                ? gcalUpdateEvent
+                : effectiveKind === 'gcal_cancel_event'
+                  ? (await import('@/lib/tools/gcal')).gcalDeleteEvent
+                  : gcalCreateEvent
+
     const input =
-        row.kind === 'gmail_reply'
+        effectiveKind === 'gmail_reply'
             ? { threadId: payload.threadId, messageId: payload.messageId, body: payload.body }
-            : row.kind === 'gcal_create_invite'
+            : effectiveKind === 'gcal_create_invite'
               ? { ...payload, sendUpdates: 'all' }
-              : payload
+              : effectiveKind === 'gcal_update_event'
+                ? { ...payload, ...(notifyAttendees !== false ? { sendUpdates: 'all' } : {}) }
+                : effectiveKind === 'gcal_cancel_event'
+                  ? { eventId: payload.eventId, ...(payload.calendarId ? { calendarId: payload.calendarId } : {}), ...(notifyAttendees !== false ? { sendUpdates: 'all' } : {}) }
+                  : payload
+
     let result: ToolResult
     try {
         result = await tool.execute(input, runCtx)
@@ -406,11 +720,13 @@ export async function executePendingActionDetailed(
     }
     await finish(result.success ? 'done' : 'failed', result.success ? result.data ?? {} : { error: result.error })
     if (!result.success) {
-        return { ok: false, text: `That didn't go through: ${result.error ?? 'unknown error'}`, kind: row.kind, payload: row.payload }
+        return { ok: false, text: `That didn't go through: ${result.error ?? 'unknown error'}`, kind: effectiveKind, payload: cleanRowPayload }
     }
-    if (row.kind === 'gmail_send') return { ok: true, text: `Sent to ${str(row.payload.to)}.`, kind: row.kind, payload: row.payload }
-    if (row.kind === 'gmail_reply') return { ok: true, text: 'Reply sent.', kind: row.kind, payload: row.payload }
-    return { ok: true, text: 'Event created and invites sent.', kind: row.kind, payload: row.payload }
+    if (effectiveKind === 'gmail_send') return { ok: true, text: `Sent to ${str(cleanRowPayload.to)}.`, kind: effectiveKind, payload: cleanRowPayload }
+    if (effectiveKind === 'gmail_reply') return { ok: true, text: 'Reply sent.', kind: effectiveKind, payload: cleanRowPayload }
+    if (effectiveKind === 'gcal_update_event') return { ok: true, text: 'Event updated.', kind: effectiveKind, payload: cleanRowPayload }
+    if (effectiveKind === 'gcal_cancel_event') return { ok: true, text: 'Event cancelled.', kind: effectiveKind, payload: cleanRowPayload }
+    return { ok: true, text: 'Event created and invites sent.', kind: effectiveKind, payload: cleanRowPayload }
 }
 
 /** Run the chat's open proposal after a "yes". Returns the text to send back. */

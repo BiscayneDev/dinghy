@@ -106,7 +106,7 @@ export function googleSafeBody(): { model?: string; shipyard: RoutingPrefs } {
     return { shipyard: { providers: providers() } }
 }
 
-/** Tools whose results are Gmail/Calendar data, or that can run them (workflows, recipes). */
+/** Tools whose results are Gmail/Calendar data, or that can run them (workflows). */
 export function isGoogleTool(name: string): boolean {
-    return /^(gmail_|gcal_)/.test(name) || name === 'workflow_run' || name === 'recipe_run'
+    return /^(gmail_|gcal_)/.test(name) || name === 'workflow_run'
 }

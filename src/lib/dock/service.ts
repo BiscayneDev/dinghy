@@ -216,31 +216,53 @@ export async function handleDockInbound(deps: DockDeps, chatGuid: string, text: 
     return true
 }
 
+export async function submitChiefRun(
+    deps: DockDeps,
+    link: DockLinkRow,
+    chatGuid: string,
+    body: string
+): Promise<
+    | { status: 'dispatched'; agentName: string }
+    | { status: 'queued_offline'; agentName: string }
+    | { status: 'error'; error: string }
+> {
+    const name = link.chief_name
+    const trimmed = body.trim().slice(0, MAX_RUN_TEXT)
+    if (!trimmed) return { status: 'error', error: 'Task message is required' }
+    const clientMessageId = randomBytes(12).toString('hex')
+    const token = decryptTokenFromDb(link.token_ciphertext)
+    const res = await dockApi.submitRun(link.dock_base_url, token, name, trimmed, clientMessageId, deps.fetchImpl)
+    if (res.ok) {
+        return { status: 'dispatched', agentName: res.data.agent_name || name }
+    }
+    if (res.kind === 'unreachable') {
+        await deps.store.enqueue({
+            chat_guid: chatGuid,
+            kind: 'run',
+            payload: { agent: name, message: trimmed, client_message_id: clientMessageId },
+            expires_at: new Date(nowOf(deps) + RUN_TTL_MS).toISOString(),
+        })
+        return { status: 'queued_offline', agentName: name }
+    }
+    return { status: 'error', error: errorLine(res.kind) }
+}
+
 async function routeToChief(deps: DockDeps, link: DockLinkRow, chatGuid: string, body: string): Promise<void> {
     const name = link.chief_name
     if (!body) {
         await deps.send(chatGuid, `Tell ${name} what you need after the @${name}.`)
         return
     }
-    // One client_message_id per message: Dock dedupes on it, so a replay after a timeout never runs twice.
-    const clientMessageId = randomBytes(12).toString('hex')
-    const token = decryptTokenFromDb(link.token_ciphertext)
-    const res = await dockApi.submitRun(link.dock_base_url, token, name, body, clientMessageId, deps.fetchImpl)
-    if (res.ok) {
-        await deps.send(chatGuid, `Sent to ${res.data.agent_name || name}.`)
+    const outcome = await submitChiefRun(deps, link, chatGuid, body)
+    if (outcome.status === 'dispatched') {
+        await deps.send(chatGuid, `Sent to ${outcome.agentName}.`)
         return
     }
-    if (res.kind === 'unreachable') {
-        await deps.store.enqueue({
-            chat_guid: chatGuid,
-            kind: 'run',
-            payload: { agent: name, message: body, client_message_id: clientMessageId },
-            expires_at: new Date(nowOf(deps) + RUN_TTL_MS).toISOString(),
-        })
+    if (outcome.status === 'queued_offline') {
         await deps.send(chatGuid, unreachableLine(name))
         return
     }
-    await deps.send(chatGuid, errorLine(res.kind))
+    await deps.send(chatGuid, outcome.error)
 }
 
 async function handleReply(

@@ -23,7 +23,7 @@ import { weather } from '@/lib/tools/weather'
 import { twitterSearch, twitterTimeline, twitterUserTweets } from '@/lib/tools/twitter'
 import { xFreeTools, xSearchEnabled } from '@/lib/tools/x-free'
 import { healthSleep, healthReadiness, healthActivity, healthHeartRate, healthSummary } from '@/lib/tools/health'
-import { githubListRepos, githubGetRepo, githubListIssues, githubGetIssue, githubListPrs, githubGetPr, githubListNotifications } from '@/lib/tools/github'
+import { githubListRepos, githubGetRepo, githubListIssues, githubGetIssue, githubListPrs, githubGetPr, githubListNotifications, githubGetPrChecks } from '@/lib/tools/github'
 import { COMPUTER_TOOLS } from '@/lib/tools/computer'
 import { BROWSER_SESSION_TOOLS } from '@/lib/tools/browser-sessions'
 import { WORKFLOW_TOOLS } from '@/lib/tools/workflows'
@@ -67,8 +67,8 @@ export interface ImessageCapabilities {
     googleAccounts?: string
 }
 
-/** GitHub reads only: no creating issues, commenting or merging from iMessage. */
-export const IMESSAGE_GITHUB_TOOLS: Tool[] = [githubListRepos, githubGetRepo, githubListIssues, githubGetIssue, githubListPrs, githubGetPr, githubListNotifications]
+/** GitHub reads only in toolsFor (write proposals live in githubActionToolsFor behind Y/N confirmation). */
+export const IMESSAGE_GITHUB_TOOLS: Tool[] = [githubListRepos, githubGetRepo, githubListIssues, githubGetIssue, githubListPrs, githubGetPr, githubGetPrChecks, githubListNotifications]
 
 /** Oura / WHOOP reads (whichever is connected). */
 export const IMESSAGE_HEALTH_TOOLS: Tool[] = [healthSummary, healthSleep, healthReadiness, healthActivity, healthHeartRate]

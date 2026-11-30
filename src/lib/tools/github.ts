@@ -442,3 +442,190 @@ export const githubListNotifications: Tool = {
     }
   },
 }
+
+// --- github_get_pr_checks (read-only CI / status check summary) ---
+
+const GetPrChecksInput = z.object({
+  owner: z.string(),
+  repo: z.string(),
+  prNumber: z.number().describe('Pull request number'),
+})
+
+export const githubGetPrChecks: Tool = {
+  name: 'github_get_pr_checks',
+  description: 'Check CI / GitHub Actions check-runs and merge readiness for a pull request.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      owner: { type: 'string', description: 'Repo owner' },
+      repo: { type: 'string', description: 'Repo name' },
+      prNumber: { type: 'number', description: 'Pull request number' },
+    },
+    required: ['owner', 'repo', 'prNumber'],
+  },
+  async execute(input: unknown, ctx: UserContext): Promise<ToolResult> {
+    try {
+      const parsed = GetPrChecksInput.parse(input)
+      const octokit = getClient(ctx)
+      const pr = await octokit.pulls.get({
+        owner: parsed.owner,
+        repo: parsed.repo,
+        pull_number: parsed.prNumber,
+      })
+      const sha = pr.data.head.sha
+      const [checksRes, statusRes] = await Promise.all([
+        octokit.checks.listForRef({ owner: parsed.owner, repo: parsed.repo, ref: sha, per_page: 50 }).catch(() => null),
+        octokit.repos.getCombinedStatusForRef({ owner: parsed.owner, repo: parsed.repo, ref: sha }).catch(() => null),
+      ])
+
+      const checks = (checksRes?.data.check_runs ?? []).map((c) => ({
+        name: c.name,
+        status: c.status,
+        conclusion: c.conclusion,
+      }))
+      const statuses = (statusRes?.data.statuses ?? []).map((s) => ({
+        context: s.context,
+        state: s.state,
+        description: s.description,
+      }))
+      const failingChecks = checks.filter((c) => c.conclusion && !['success', 'neutral', 'skipped'].includes(c.conclusion))
+      const pendingChecks = checks.filter((c) => c.status !== 'completed')
+      const failingStatuses = statuses.filter((s) => s.state === 'failure' || s.state === 'error')
+      const overallState =
+        failingChecks.length > 0 || failingStatuses.length > 0
+          ? 'failing'
+          : pendingChecks.length > 0 || statusRes?.data.state === 'pending'
+            ? 'pending'
+            : checks.length > 0 || statuses.length > 0
+              ? 'passing'
+              : 'no_checks'
+
+      return {
+        success: true,
+        data: {
+          number: pr.data.number,
+          title: pr.data.title,
+          state: pr.data.state,
+          draft: pr.data.draft,
+          mergeable: pr.data.mergeable,
+          mergeableState: pr.data.mergeable_state,
+          headSha: sha.slice(0, 7),
+          overallState,
+          checks,
+          statuses,
+        },
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      return { success: false, error: msg }
+    }
+  },
+}
+
+// --- github_comment (executed only via y-confirmed proposal on iMessage) ---
+
+const CommentInput = z.object({
+  owner: z.string(),
+  repo: z.string(),
+  issueNumber: z.number().describe('Issue or PR number'),
+  body: z.string().min(1).describe('Comment body'),
+})
+
+export const githubCommentIssueOrPr: Tool = {
+  name: 'github_comment',
+  description: 'Post a comment on a GitHub issue or pull request.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      owner: { type: 'string', description: 'Repo owner' },
+      repo: { type: 'string', description: 'Repo name' },
+      issueNumber: { type: 'number', description: 'Issue or PR number' },
+      body: { type: 'string', description: 'Comment text' },
+    },
+    required: ['owner', 'repo', 'issueNumber', 'body'],
+  },
+  async execute(input: unknown, ctx: UserContext): Promise<ToolResult> {
+    try {
+      const parsed = CommentInput.parse(input)
+      const octokit = getClient(ctx)
+      const res = await octokit.issues.createComment({
+        owner: parsed.owner,
+        repo: parsed.repo,
+        issue_number: parsed.issueNumber,
+        body: parsed.body,
+      })
+      return {
+        success: true,
+        data: {
+          id: res.data.id,
+          url: res.data.html_url,
+        },
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      return { success: false, error: msg }
+    }
+  },
+}
+
+// --- github_merge_pr (executed only via y-confirmed proposal on iMessage) ---
+
+const MergePrInput = z.object({
+  owner: z.string(),
+  repo: z.string(),
+  prNumber: z.number().describe('Pull request number'),
+  mergeMethod: z.enum(['squash', 'merge', 'rebase']).optional().default('squash'),
+  commitTitle: z.string().optional(),
+})
+
+export const githubMergePr: Tool = {
+  name: 'github_merge_pr',
+  description: 'Merge an open, non-draft GitHub pull request.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      owner: { type: 'string', description: 'Repo owner' },
+      repo: { type: 'string', description: 'Repo name' },
+      prNumber: { type: 'number', description: 'PR number' },
+      mergeMethod: { type: 'string', enum: ['squash', 'merge', 'rebase'], description: 'Merge strategy (default squash)' },
+      commitTitle: { type: 'string', description: 'Optional merge commit title' },
+    },
+    required: ['owner', 'repo', 'prNumber'],
+  },
+  async execute(input: unknown, ctx: UserContext): Promise<ToolResult> {
+    try {
+      const parsed = MergePrInput.parse(input)
+      const octokit = getClient(ctx)
+      const pr = await octokit.pulls.get({
+        owner: parsed.owner,
+        repo: parsed.repo,
+        pull_number: parsed.prNumber,
+      })
+      if (pr.data.state !== 'open') {
+        return { success: false, error: `PR #${parsed.prNumber} is ${pr.data.state}, not open` }
+      }
+      if (pr.data.draft) {
+        return { success: false, error: `PR #${parsed.prNumber} is still marked as draft` }
+      }
+      const res = await octokit.pulls.merge({
+        owner: parsed.owner,
+        repo: parsed.repo,
+        pull_number: parsed.prNumber,
+        merge_method: parsed.mergeMethod,
+        ...(parsed.commitTitle ? { commit_title: parsed.commitTitle } : {}),
+      })
+      return {
+        success: Boolean(res.data.merged),
+        data: {
+          merged: res.data.merged,
+          sha: res.data.sha,
+          message: res.data.message,
+        },
+        ...(res.data.merged ? {} : { error: res.data.message || 'Pull request could not be merged' }),
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      return { success: false, error: msg }
+    }
+  },
+}

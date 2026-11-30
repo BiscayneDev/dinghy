@@ -6,6 +6,7 @@ import { withinTurn, TURN_WORK_MS, TURN_DEADLINE_REPLY, TurnDeadlineExceeded } f
 import { runStageRecorder } from './run-stage'
 import { handleDockInbound } from '@/lib/dock/service'
 import { dockDepsWithSend } from '@/lib/dock/runtime'
+import { dockToolsFor, loadLinkedDockForChat } from '@/lib/dock/tool'
 
 /**
  * Inbound message handling for the webhook route, ported from
@@ -33,7 +34,7 @@ import { payboxSigningToolsFor } from '@/lib/tools/paybox-signing'
 import { EMPTY_MEMORY, loadMemoryContext, renderMemoryBlock, updateMemory } from './memory'
 import { fileToolsFor, stripFileMarkers, type MadeFile } from '@/lib/files/tool'
 import { hostedHistoryLine, sendFileWithPreview } from '@/lib/files/send'
-import { actionToolsFor, cancelPendingActions, executePendingActionDetailed, hasPendingAction, takeLooseProposal, parseConfirmation, isRepeatedActionConfirmation, renderProposal, sendConfirmedReaction } from './actions'
+import { actionToolsFor, githubActionToolsFor, cancelPendingActions, executePendingActionDetailed, hasPendingAction, takeLooseProposal, parseConfirmation, isRepeatedActionConfirmation, renderProposal, sendConfirmedReaction } from './actions'
 import { GATEWAY_URL, SHIPYARD_API_KEY, SHIPYARD_MODEL } from './config'
 import { dinghyContactCard } from './contact-card'
 import { takeLooseConnectLink } from '@/lib/tools/google-connect'
@@ -762,7 +763,7 @@ export async function handleSpectrumMessage(space: InboundSpace, message: Inboun
                 space,
                 chatGuid,
                 'connect_link',
-                "github isn't connected yet - tap below to connect it (i'll only read repos, issues and PRs) and i'll take it from there:"
+                "GitHub isn't connected yet — tap below to connect it (nothing opens, comments or merges without your yes) and I'll take it from there:"
             )
             await sendLink(space as LinkSender, chatGuid, 'connect_link', link)
         } catch (err) {
@@ -1058,7 +1059,11 @@ export async function handleSpectrumMessage(space: InboundSpace, message: Inboun
         let replyTainted = false
         let toolCalls = 0
         let iterations = 0
-        const actions = toolCtx && capabilitiesFor(toolCtx).google ? actionToolsFor(chatGuid) : null
+        const caps = toolCtx ? capabilitiesFor(toolCtx) : null
+        const actions = toolCtx && caps?.google ? actionToolsFor(chatGuid) : null
+        const githubActions = toolCtx && caps?.github ? githubActionToolsFor(chatGuid) : null
+        const dockLink = toolCtx ? await loadLinkedDockForChat(chatGuid).catch(() => null) : null
+        const dockTools = dockLink ? dockToolsFor(chatGuid, dockLink) : []
         fileTools = toolCtx ? fileToolsFor() : null
         // Unbound chats still get live info (weather, web search): public
         // data only, run against an empty context with no account tokens.
@@ -1074,7 +1079,7 @@ export async function handleSpectrumMessage(space: InboundSpace, message: Inboun
               : null
         const inviteTools = invitesLeft !== null && (role === 'owner' || role === 'member') ? inviteToolsFor(chatGuid, role) : []
         const allTools = toolCtx
-            ? [...toolsFor(toolCtx), ...(actions?.tools ?? []), ...(fileTools?.tools ?? []), spendTool, ...reminderTools, ...inviteTools, ...(toolCtx.tokens.paybox ? payboxSigningToolsFor(chatGuid) : [])]
+            ? [...toolsFor(toolCtx), ...(actions?.tools ?? []), ...(githubActions?.tools ?? []), ...dockTools, ...(fileTools?.tools ?? []), spendTool, ...reminderTools, ...inviteTools, ...(toolCtx.tokens.paybox ? payboxSigningToolsFor(chatGuid) : [])]
             : [...liveInfoTools(), spendTool, ...reminderTools, ...inviteTools]
         const context = [text, ...full.slice(-6).map((m) => String(m.content ?? ''))]
         const tools = gateTools(allTools, context).active
@@ -1095,7 +1100,14 @@ export async function handleSpectrumMessage(space: InboundSpace, message: Inboun
                 facts,
                 includeOpener,
                 knownFirstName: knownFirstName ?? undefined,
-                capabilities: { ...(toolCtx ? capabilitiesFor(toolCtx) : guestCapabilities()), spend: true, reminders: true, ...(invitesLeft !== null ? { invitesLeft } : {}) },
+                capabilities: {
+                    ...(caps ?? guestCapabilities()),
+                    ...(caps?.github ? { githubActions: true } : {}),
+                    ...(dockLink ? { dockChiefName: dockLink.chief_name } : {}),
+                    spend: true,
+                    reminders: true,
+                    ...(invitesLeft !== null ? { invitesLeft } : {}),
+                },
                 memory: memoryBlock,
                 volatile: (background ?? '') + '\n\n' + clock,
                 interviewLine: interviewLine ?? undefined,
@@ -1163,7 +1175,7 @@ export async function handleSpectrumMessage(space: InboundSpace, message: Inboun
         await saveMessage(chatGuid, 'assistant', plainReply, replyTainted).catch((err) => logErr('message save failed', err))
         // The exact draft, rendered by the server, as its own bubble.
         const loose = takeLooseProposal(chatGuid)
-        const proposal = actions?.proposal() ?? loose
+        const proposal = actions?.proposal() ?? githubActions?.proposal() ?? loose
         if (proposal) {
             const preview = renderProposal(proposal)
             await sendText(space, chatGuid, 'reply', preview)
