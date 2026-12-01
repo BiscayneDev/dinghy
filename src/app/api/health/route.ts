@@ -48,7 +48,7 @@ export async function GET(request: NextRequest) {
             'id,created_at,outcome,http_status,error_code,error_detail,latency_ms'
         ),
         checkTable(db, 'dinghy_run_stages', 'id,run_id,stage,detail,created_at'),
-        checkTable(db, 'dock_links', 'id,chat_guid,workspace_id,chief_name,status'),
+        checkTable(db, 'dock_links', 'chat_guid,link_ref,workspace_ref,chief_name,status'),
         checkTable(db, 'dinghy_files', 'id,title,kind,share_token_hash,shared_state'),
         (async () => {
             if (!GATEWAY_URL) return { ok: false, status: null as number | null }
