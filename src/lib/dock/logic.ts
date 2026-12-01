@@ -17,7 +17,7 @@ export interface ApprovalView {
 }
 
 export type ReplyPlan =
-    | { type: 'decide'; approval: ApprovalView; decision: 'approve' | 'reject' }
+    | { type: 'decide'; approval: ApprovalView; decision: 'approve' | 'reject'; feedback?: string }
     | { type: 'confirm_rename'; newName: string }
     | { type: 'cancel_rename'; newName: string }
     | { type: 'ask'; labels: string[] }
@@ -62,7 +62,12 @@ export function planReply(input: {
         if (matches.length === 1) {
             const a = matches[0]
             if (a.shown_hash !== a.details_hash) return { type: 'changed', approval: a }
-            return { type: 'decide', approval: a, decision: intent.decision }
+            return {
+                type: 'decide',
+                approval: a,
+                decision: intent.decision,
+                ...(intent.decision === 'reject' && intent.feedback ? { feedback: intent.feedback } : {}),
+            }
         }
         const expiredMatch = expired.find((a) => normLabel(a.label) === label)
         if (expiredMatch) return { type: 'expired', approval: expiredMatch }
@@ -86,7 +91,12 @@ export function planReply(input: {
     }
     const only = live[0]
     if (only.shown_hash !== only.details_hash) return { type: 'changed', approval: only }
-    return { type: 'decide', approval: only, decision: intent.decision }
+    return {
+        type: 'decide',
+        approval: only,
+        decision: intent.decision,
+        ...(intent.decision === 'reject' && intent.feedback ? { feedback: intent.feedback } : {}),
+    }
 }
 
 /**

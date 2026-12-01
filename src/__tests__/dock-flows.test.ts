@@ -376,5 +376,32 @@ describe('webhook scoping', () => {
         await handleDockInbound(s.deps, 'chatA', 'Y')
         expect(s.sent.at(-1)?.text).toBe('Approved. Draft PR #142 opened in BiscayneDev/dock: https://github.com/BiscayneDev/dock/pull/142')
     })
+
+    it('forwards coaching feedback on N: <feedback> and delivers V2 revision confirmation', async () => {
+        let capturedBody: Record<string, unknown> | null = null
+        const s = setup({
+            [DECIDE]: (b) => {
+                capturedBody = b as Record<string, unknown>
+                return {
+                    status: 200,
+                    json: {
+                        status: 'rejected',
+                        coached_agent: 'builder',
+                        revision_run_id: 'run_v2_999',
+                        summary_text: 'Rejected, saved craft rule for builder, and started a revised V2 run.',
+                    },
+                }
+            },
+        })
+        const link = await pairA(s)
+        await applyDockEvent(s.deps, approvalEvent(s, link.link_ref, { id: 'ap_x402_1', label: 'x402 Endpoint', hash: 'b'.repeat(64) }))
+        await handleDockInbound(s.deps, 'chatA', 'N: price it at $0.50 USDC instead')
+        expect(capturedBody).toEqual({
+            decision: 'reject',
+            expected_details_hash: 'b'.repeat(64),
+            feedback: 'price it at $0.50 USDC instead',
+        })
+        expect(s.sent.at(-1)?.text).toBe('Rejected, saved craft rule for builder, and started a revised V2 run.')
+    })
 })
 

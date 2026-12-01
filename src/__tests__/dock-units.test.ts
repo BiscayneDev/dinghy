@@ -58,6 +58,21 @@ describe('message parsing', () => {
         expect(parseReply('cancel')).toEqual({ decision: 'reject', label: null })
         expect(parseReply('yes refund #3')).toEqual({ decision: 'approve', label: 'refund #3' })
         expect(parseReply('yes ')).toEqual({ decision: 'approve', label: null })
+        expect(parseReply('N: price it at $0.50 USDC instead')).toEqual({
+            decision: 'reject',
+            label: null,
+            feedback: 'price it at $0.50 USDC instead',
+        })
+        expect(parseReply('no — keep pure logic in lib/')).toEqual({
+            decision: 'reject',
+            label: null,
+            feedback: 'keep pure logic in lib/',
+        })
+        expect(parseReply('no x402 Endpoint: price it at $0.50 USDC')).toEqual({
+            decision: 'reject',
+            label: 'x402 endpoint',
+            feedback: 'price it at $0.50 USDC',
+        })
         expect(parseReply('yesterday was fine')).toBeNull()
         expect(parseReply('hello there')).toBeNull()
     })

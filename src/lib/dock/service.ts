@@ -310,7 +310,7 @@ async function handleReply(
             return
         }
         case 'decide':
-            await decideApproval(deps, link, chatGuid, plan.approval.id, plan.decision)
+            await decideApproval(deps, link, chatGuid, plan.approval.id, plan.decision, plan.feedback)
             return
     }
 }
@@ -320,7 +320,8 @@ async function decideApproval(
     link: DockLinkRow,
     chatGuid: string,
     approvalId: string,
-    decision: 'approve' | 'reject'
+    decision: 'approve' | 'reject',
+    feedback?: string
 ): Promise<void> {
     const row = await deps.store.getApproval(approvalId)
     if (!row) return
@@ -331,7 +332,7 @@ async function decideApproval(
         return
     }
     const token = decryptTokenFromDb(link.token_ciphertext)
-    const res = await dockApi.decideApproval(link.dock_base_url, token, approvalId, decision, row.details_hash, deps.fetchImpl)
+    const res = await dockApi.decideApproval(link.dock_base_url, token, approvalId, decision, row.details_hash, deps.fetchImpl, feedback)
     if (res.ok) {
         await deps.store.transitionApproval(approvalId, ['decision_queued'], { status: decision === 'approve' ? 'approved' : 'rejected', decision, resolved: true })
         const customSummary = typeof res.data.summary_text === 'string' && res.data.summary_text.trim() ? res.data.summary_text.trim().slice(0, 500) : null
@@ -346,7 +347,12 @@ async function decideApproval(
         await deps.store.enqueue({
             chat_guid: chatGuid,
             kind: 'approval_decision',
-            payload: { approval_id: approvalId, decision, expected_details_hash: row.details_hash },
+            payload: {
+                approval_id: approvalId,
+                decision,
+                expected_details_hash: row.details_hash,
+                ...(feedback ? { feedback } : {}),
+            },
             expires_at: row.expires_at,
         })
         await deps.send(chatGuid, unreachableLine(link.chief_name))
@@ -551,6 +557,7 @@ async function sendQueued(deps: DockDeps, row: DockQueueRow, now: number): Promi
     const approvalId = String(row.payload.approval_id)
     const decision = row.payload.decision as 'approve' | 'reject'
     const expectedHash = String(row.payload.expected_details_hash)
+    const queuedFeedback = typeof row.payload.feedback === 'string' && row.payload.feedback.trim() ? row.payload.feedback.trim() : undefined
     const approval = await deps.store.getApproval(approvalId)
     const check = replayCheck(approval ? toView(approval) : null, expectedHash, now)
     if (check !== 'send') {
@@ -565,7 +572,7 @@ async function sendQueued(deps: DockDeps, row: DockQueueRow, now: number): Promi
         await failQueued(deps, row, 'dropped', check)
         return false
     }
-    const res = await dockApi.decideApproval(link.dock_base_url, token, approvalId, decision, expectedHash, deps.fetchImpl)
+    const res = await dockApi.decideApproval(link.dock_base_url, token, approvalId, decision, expectedHash, deps.fetchImpl, queuedFeedback)
     if (res.ok) {
         await deps.store.transitionApproval(approvalId, ['decision_queued'], {
             status: decision === 'approve' ? 'approved' : 'rejected',
