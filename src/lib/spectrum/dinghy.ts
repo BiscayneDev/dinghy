@@ -16,7 +16,14 @@ import type { Tool, UserContext } from '@/lib/llm/types'
 import { windowHistory, withVolatileNote } from './history-window'
 import { classForIteration, hintHeaders, type TaskClass } from './turn-class'
 import { readGatewayUsage, type GatewayUsage } from './metering'
-import { buildCallRow, logGatewayCall, requestedLabel, type CallContext } from './gateway-log'
+import {
+    buildCallRow,
+    classifyGatewayHttpError,
+    GatewayHttpError,
+    logGatewayCall,
+    requestedLabel,
+    type CallContext,
+} from './gateway-log'
 import { isGoogleTool, modelFields, privateRouteEnforced, privateRouteShadow, privateRouting, type RoutingPrefs } from './routing'
 import { addToCorpus, egressPolicy, EGRESS_BLOCK_MESSAGE, EGRESS_REJECT_MESSAGE, emptyCorpus, findLeak, isEgressTool, isHardBlockTool } from './egress-guard'
 import { invitesPromptLine } from './user-invites'
@@ -453,9 +460,10 @@ export async function chat(
     })
 
     if (!res.ok) {
-        await logGatewayCall(buildCallRow(logCtx, 'http_error', t0, res))
         const body = await withinTurn(opts.deadlineAt, () => res.text()).catch(() => '')
-        throw new Error(`Gateway ${res.status}: ${body || res.statusText}`)
+        const diag = classifyGatewayHttpError(res.status, body)
+        await logGatewayCall(buildCallRow(logCtx, 'http_error', t0, res, undefined, Date.now(), diag))
+        throw new GatewayHttpError(res.status, diag, res.statusText)
     }
 
     const data = (await readJsonLogged(opts.deadlineAt, res, logCtx, t0)) as {
@@ -787,9 +795,10 @@ export async function chatWithTools(
         }
 
         if (!res.ok) {
-            await logGatewayCall(buildCallRow(loopCtx(iteration, offered.length), 'http_error', t0, res))
             const body = await withinTurn(opts.deadlineAt, () => res.text()).catch(() => '')
-            throw new Error(`Gateway ${res.status}: ${body || res.statusText}`)
+            const diag = classifyGatewayHttpError(res.status, body)
+            await logGatewayCall(buildCallRow(loopCtx(iteration, offered.length), 'http_error', t0, res, undefined, Date.now(), diag))
+            throw new GatewayHttpError(res.status, diag, res.statusText)
         }
 
         const data = (await readJsonLogged(opts.deadlineAt, res, loopCtx(iteration, offered.length), t0)) as {
@@ -1160,8 +1169,10 @@ export async function chatWithTools(
         throw err
     })
     if (!res.ok) {
-        await logGatewayCall(buildCallRow(synthCtx, 'http_error', tFinal, res))
-        throw new Error(`Gateway ${res.status}: ${res.statusText}`)
+        const body = await withinTurn(opts.deadlineAt, () => res.text()).catch(() => '')
+        const diag = classifyGatewayHttpError(res.status, body)
+        await logGatewayCall(buildCallRow(synthCtx, 'http_error', tFinal, res, undefined, Date.now(), diag))
+        throw new GatewayHttpError(res.status, diag, res.statusText)
     }
     const data = (await readJsonLogged(opts.deadlineAt, res, synthCtx, tFinal)) as {
         model?: string

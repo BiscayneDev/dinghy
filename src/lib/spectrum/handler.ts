@@ -3,6 +3,7 @@ import { wantsPageResend, latestChatFile, verifiedPage, deliverHostedLink } from
 import { fileReply } from '@/lib/files/reply'
 import { assertAccountActive, erasureEnabled, isEraseIntent } from '@/lib/data-portability/erasure-state'
 import { withinTurn, TURN_WORK_MS, TURN_DEADLINE_REPLY, TurnDeadlineExceeded } from './turn-budget'
+import { GatewayHttpError, SPEND_CAP_USER_REPLY } from './gateway-log'
 import { runStageRecorder } from './run-stage'
 import { handleDockInbound } from '@/lib/dock/service'
 import { dockDepsWithSend } from '@/lib/dock/runtime'
@@ -1275,13 +1276,17 @@ export async function handleSpectrumMessage(space: InboundSpace, message: Inboun
             await saveMessage(chatGuid, 'assistant', TURN_DEADLINE_REPLY).catch((e) => logErr('message save failed', e))
             return
         }
-        await onStage('failed')
+        await onStage('failed', err instanceof GatewayHttpError ? err.errorCode : undefined)
         if (photoHistory) await photoHistory
         logErr('gateway call failed', err)
         // Fail closed: Google data never falls back to the normal route.
-        await sendText(space, chatGuid, 'error_notice', err instanceof PrivateRouteUnavailable
-            ? 'That one needs a minute on my side. Ask me again shortly.'
-            : 'Something went wrong on my end. Try again in a moment.')
+        const failureReply =
+            err instanceof PrivateRouteUnavailable
+                ? 'That one needs a minute on my side. Ask me again shortly.'
+                : err instanceof GatewayHttpError && err.isSpendCap
+                  ? SPEND_CAP_USER_REPLY
+                  : 'Something went wrong on my end. Try again in a moment.'
+        await sendText(space, chatGuid, 'error_notice', failureReply)
     } finally {
         fileTools?.close()
         clearTimeout(eyesTimer)
