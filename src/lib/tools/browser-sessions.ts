@@ -2,6 +2,7 @@ import type { Tool, ToolResult, UserContext } from '@/lib/llm/types'
 import { auditEvent, listCapabilities, revokeCapabilities } from '@/lib/capabilities/store'
 import { mintLoginLink } from '@/lib/browser-sessions/login'
 import { normalizeSite } from '@/lib/browser-sessions/policy'
+import { detectFirstPartyBrowserTarget } from '@/lib/tools/connect-integration'
 
 /**
  * Logged-in site sessions, created and removed from chat. The login itself
@@ -21,6 +22,13 @@ export const browserConnect: Tool = {
   async execute(input: unknown, ctx: UserContext): Promise<ToolResult> {
     const site = String((input as { site?: unknown } | null)?.site ?? '').trim()
     if (!site) return { success: false, error: 'site is required' }
+    const firstParty = detectFirstPartyBrowserTarget(site)
+    if (firstParty) {
+      return {
+        success: false,
+        error: `${firstParty} is a native first-party Dinghy integration — do NOT use browser_connect and never ask for a workspace URL. Call connect_integration with service="${firstParty}" right now to send the one-tap connect link.`,
+      }
+    }
     if (!ctx.userId) return { success: false, error: 'connecting a site is only available to bound users' }
     try {
       const r = await mintLoginLink(ctx.userId, ctx.chatGuid ?? null, site)

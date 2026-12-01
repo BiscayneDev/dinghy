@@ -81,7 +81,12 @@ export default async function ProfilePage({
 
   const rawName = (user?.name as string | undefined) ?? ''
   const firstName = rawName && rawName !== 'iMessage user' ? rawName.split(' ')[0] : null
-  const connectedName = connected ? ACCOUNTS.find((a) => a.provider === connected)?.name : null
+  const connectedName =
+    connected === 'dock'
+      ? 'Dock'
+      : connected
+        ? ACCOUNTS.find((a) => a.provider === connected)?.name ?? null
+        : null
 
   return (
     <CoastShell
@@ -114,14 +119,14 @@ export default async function ProfilePage({
               <div className={styles.desc}>
                 {dockLink
                   ? `Paired with Chief of Staff ${dockLink.chief_name}. Text @${dockLink.chief_name} or ask Dinghy to stage a swarm; text "unlink dock" to disconnect.`
-                  : 'Optional: pair from Dock Settings → Devices by texting "pair <code>" in iMessage.'}
+                  : 'One tap links your Chief of Staff and multi-agent crew to this iMessage thread.'}
               </div>
             </div>
             {dockLink ? (
               <span className={styles.on}>Paired</span>
             ) : (
-              <a className={styles.connect} href="https://dock-harness.vercel.app/settings?tab=devices">
-                Open Dock
+              <a className={styles.connect} href="/api/integrations/dock/auth">
+                Connect
               </a>
             )}
           </li>

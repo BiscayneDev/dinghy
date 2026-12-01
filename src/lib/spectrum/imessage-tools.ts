@@ -28,6 +28,7 @@ import { COMPUTER_TOOLS } from '@/lib/tools/computer'
 import { BROWSER_SESSION_TOOLS } from '@/lib/tools/browser-sessions'
 import { WORKFLOW_TOOLS } from '@/lib/tools/workflows'
 import { googleConnect } from '@/lib/tools/google-connect'
+import { connectIntegration, connectionStatusTool } from '@/lib/tools/connect-integration'
 import { accountsLine, multiAccount } from '@/lib/integrations/google-accounts'
 
 /**
@@ -111,6 +112,8 @@ export function toolsFor(ctx: UserContext): Tool[] {
     return [
         ...liveInfoTools(),
         googleConnect,
+        connectIntegration,
+        connectionStatusTool,
         ...(caps.google ? IMESSAGE_READ_TOOLS : []),
         ...(caps.wallet ? WALLET_READ_TOOLS : []),
         ...(caps.wallet ? [payboxOnramp] : []),

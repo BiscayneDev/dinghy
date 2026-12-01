@@ -11,6 +11,10 @@ import { createConnectLink } from '@/spectrum/store'
 const LOOSE_TTL_MS = 2 * 60 * 1000
 const pending = new Map<string, { link: string; at: number }>()
 
+export function queueLooseConnectLink(chatGuid: string, link: string): void {
+  pending.set(chatGuid, { link, at: Date.now() })
+}
+
 export function takeLooseConnectLink(chatGuid: string): string | null {
   const e = pending.get(chatGuid)
   pending.delete(chatGuid)
