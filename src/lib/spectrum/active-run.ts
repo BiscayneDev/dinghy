@@ -24,12 +24,18 @@ export function activeRunsFrom(rows: StageRow[], now: number, currentMessageId?:
     for (const r of rows) byRun.set(r.run_id, [...(byRun.get(r.run_id) ?? []), r])
     const out: ActiveRun[] = []
     for (const [runId, list] of byRun) {
+        // Housekeeping breadcrumbs (file delivery, imagery) are logged under a
+        // fresh run id with no message id. They are not a user request in
+        // flight, so they must never read as one: a recent file send otherwise
+        // makes the steer note claim the earlier text is still being worked on
+        // long after its run finished.
+        const messageId = list.find((r) => r.message_id)?.message_id ?? null
+        if (messageId === null) continue
         const times = list.map((r) => Date.parse(r.created_at)).filter((t) => Number.isFinite(t))
         if (times.length === 0) continue
         const newest = list.reduce((a, b) => (Date.parse(b.created_at) >= Date.parse(a.created_at) ? b : a))
         if (TERMINAL.has(newest.stage)) continue
         if (now - Math.max(...times) > ACTIVE_RUN_WINDOW_MS) continue
-        const messageId = list.find((r) => r.message_id)?.message_id ?? null
         if (currentMessageId && messageId === currentMessageId) continue
         out.push({ runId, messageId, startedAt: Math.min(...times) })
     }
