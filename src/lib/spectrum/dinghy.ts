@@ -417,6 +417,8 @@ export async function chat(
         taskClass?: TaskClass
         deadlineAt?: number
         onStage?: (stage: RunStage, detail?: string) => Promise<void>
+        /** Called with each tool name as the loop starts it (feeds the long-turn progress text). */
+        onToolCall?: (name: string) => void
         startTainted?: boolean
         volatile?: string
         chatGuid?: string
@@ -548,6 +550,8 @@ export async function chatWithTools(
         taskClass?: TaskClass
         deadlineAt?: number
         onStage?: (stage: RunStage, detail?: string) => Promise<void>
+        /** Called with each tool name as the loop starts it (feeds the long-turn progress text). */
+        onToolCall?: (name: string) => void
         startTainted?: boolean
         forceTool?: string
         deliverable?: DeliverableContract | null
@@ -921,6 +925,7 @@ export async function chatWithTools(
             }
 
             const tool = tools.find((t) => t.name === call.function.name)
+            if (tool) opts.onToolCall?.(call.function.name)
             let content: string
             if (
                 (fileRepairAttempted && pageAttempted && call.function.name === 'create_file') ||
