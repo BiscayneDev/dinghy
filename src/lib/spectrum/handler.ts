@@ -1287,6 +1287,10 @@ export async function handleSpectrumMessage(space: InboundSpace, message: Inboun
                   ? SPEND_CAP_USER_REPLY
                   : 'Something went wrong on my end. Try again in a moment.'
         await sendText(space, chatGuid, 'error_notice', failureReply)
+        // Persist the failure notice so the turn does not look unanswered to
+        // anything reading message history (the deadline branch above already
+        // saves its notice).
+        await saveMessage(chatGuid, 'assistant', failureReply).catch((e) => logErr('message save failed', e))
     } finally {
         fileTools?.close()
         clearTimeout(eyesTimer)

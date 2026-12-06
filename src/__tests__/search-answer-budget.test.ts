@@ -71,6 +71,35 @@ describe('post-search gateway rescue', () => {
     vi.useRealTimers()
   })
 })
+describe('synthesis deadline rescue', () => {
+  it('answers with observed source links when the deadline fires in final synthesis', async () => {
+    vi.useFakeTimers()
+    const search = tool('web_search'); let n = 0
+    vi.stubGlobal('fetch', vi.fn(async (_url, init) => {
+      if (++n <= 8) return response('web_search')
+      return new Promise<Response>((_resolve, reject) => init.signal.addEventListener('abort', () => reject(new Error('aborted'))))
+    }))
+    const run = chatWithTools([{ role: 'user', content: 'Research dinner options' }], { ...opts, deadlineAt: Date.now() + 50_000 }, [search], ctx)
+    await vi.advanceTimersByTimeAsync(50_000)
+    const r = await run
+    expect(r.reply).toContain('not verified recommendations')
+    expect(r.reply).toContain('https://venue.test/menu')
+    vi.useRealTimers()
+  })
+  it('still throws the deadline when no sources were gathered', async () => {
+    vi.useFakeTimers()
+    const search = tool('web_search', false); let n = 0
+    vi.stubGlobal('fetch', vi.fn(async (_url, init) => {
+      if (++n <= 8) return response('web_search')
+      return new Promise<Response>((_resolve, reject) => init.signal.addEventListener('abort', () => reject(new Error('aborted'))))
+    }))
+    const run = chatWithTools([{ role: 'user', content: 'Research' }], { ...opts, deadlineAt: Date.now() + 50_000 }, [search], ctx)
+    const expectation = expect(run).rejects.toThrow('turn deadline exceeded')
+    await vi.advanceTimersByTimeAsync(50_000)
+    await expectation
+    vi.useRealTimers()
+  })
+})
 describe('answer page retry', () => {
   it('retries a long list once using the same evidence, then accepts the page result', async () => {
     const file = tool('create_file'); const bodies: any[] = []
