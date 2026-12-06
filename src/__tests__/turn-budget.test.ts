@@ -1,12 +1,30 @@
 import { readFileSync } from 'fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { withinTurn, TurnDeadlineExceeded } from '@/lib/spectrum/turn-budget'
+import { withinTurn, TurnDeadlineExceeded, TURN_WORK_MS, TURN_FUNCTION_LIMIT_S, TURN_REPLY_RESERVE_MS } from '@/lib/spectrum/turn-budget'
 import { chatWithTools } from '@/lib/spectrum/dinghy'
 import { runStageRecorder } from '@/lib/spectrum/run-stage'
 
 const ctx = { userId: 'u', telegramId: 0, telegramChatId: 0, name: 'A', timezone: 'UTC', tokens: {} }
 const opts = { gatewayUrl: 'https://gateway.test', apiKey: 'test', model: 'test' }
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs() })
+
+describe('turn budget window', () => {
+  const routes = [
+    'src/app/api/spectrum/webhook/route.ts',
+    'src/app/api/photon-v2/webhook/route.ts',
+    'src/app/api/admin/demo-chat/route.ts',
+  ]
+  it.each(routes)('%s allows the whole work window plus the reply reserve', (path) => {
+    const src = readFileSync(path, 'utf8')
+    const declared = Number(/export const maxDuration\s*=\s*(\d+)/.exec(src)?.[1])
+    expect(declared).toBe(TURN_FUNCTION_LIMIT_S)
+    expect(TURN_WORK_MS + TURN_REPLY_RESERVE_MS).toBeLessThanOrEqual(declared * 1000)
+  })
+  it('gives search-heavy turns far more than the 82s the longest healthy run needed', () => {
+    expect(TURN_WORK_MS).toBe(240_000)
+    expect(TURN_REPLY_RESERVE_MS).toBeGreaterThanOrEqual(30_000)
+  })
+})
 
 describe('turn budget', () => {
   it('does not start work after the deadline', async () => {

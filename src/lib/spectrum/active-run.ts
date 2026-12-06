@@ -12,7 +12,7 @@ import { createServerClient } from '@/lib/supabase/server'
 export type StageRow = { run_id: string; message_id: string | null; stage: string; created_at: string }
 
 const TERMINAL = new Set(['reply_attempted', 'deadline', 'failed'])
-/** Turns stop at 85s (turn-budget.ts); a run silent for longer is dead or finished. */
+/** Measured from the last stage breadcrumb, not the turn start. Every model call (15s cap, 30s with retry) and tool (15s) is bounded far below this, so a run silent for longer is dead or finished, however long the turn budget in turn-budget.ts is. */
 export const ACTIVE_RUN_WINDOW_MS = 95_000
 const LOOKUP_TIMEOUT_MS = 750
 
