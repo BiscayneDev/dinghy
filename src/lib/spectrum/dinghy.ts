@@ -550,6 +550,8 @@ export async function chatWithTools(
         taskClass?: TaskClass
         deadlineAt?: number
         onStage?: (stage: RunStage, detail?: string) => Promise<void>
+        /** Called with each tool name as the loop starts it (feeds the long-turn progress text). */
+        onToolCall?: (name: string) => void
         startTainted?: boolean
         forceTool?: string
         deliverable?: DeliverableContract | null
