@@ -37,6 +37,12 @@ import {
   markConnectTerminal,
   bindSpectrumIdentity,
 } from '@/lib/connect-token'
+import {
+  isDockBrokerState,
+  mintDockGrantTicket,
+  parseDockOAuthState,
+  type DockBrokerProvider,
+} from '@/lib/dock-oauth-broker'
 
 async function startReadyRedirect(chatGuid: string): Promise<string | null> {
   try {
@@ -60,6 +66,12 @@ export async function GET(
   const code = request.nextUrl.searchParams.get('code')
   const state = request.nextUrl.searchParams.get('state')
   const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? ''
+
+  // --- Shipyard Dock PKCE OAuth Broker (Google & GitHub) ---
+  // Stateless AES-256-GCM + RFC-7636 PKCE S256 handoff back to allowlisted Dock origins.
+  if ((provider === 'google' || provider === 'github') && isDockBrokerState(state)) {
+    return handleDockOAuthBrokerCallback(provider, code, state, request)
+  }
 
   // --- In-thread connect flow: no web session; the one-use connect token
   // consumed at the start is bound to the `state` Google echoes back. ---
@@ -495,4 +507,77 @@ function decodeURIComponentSafe(value: string | undefined): string | null {
 function isIanaTimezone(value: string): boolean {
   if (value.length > 80 || !/^[A-Za-z_+\-/]+$/.test(value)) return false
   try { Intl.DateTimeFormat(undefined, { timeZone: value }); return true } catch { return false }
+}
+
+async function handleDockOAuthBrokerCallback(
+  provider: DockBrokerProvider,
+  code: string | null,
+  state: string,
+  request: NextRequest,
+): Promise<NextResponse> {
+  const parsed = parseDockOAuthState(state)
+  if (!parsed || parsed.provider !== provider) {
+    const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? request.nextUrl.origin
+    return NextResponse.redirect(`${appUrl}/onboarding?error=dock_oauth_state_invalid`)
+  }
+
+  const callbackBase = `${parsed.callbackOrigin}/api/connect/${provider}/callback`
+  const oauthErr = request.nextUrl.searchParams.get('error')
+  if (oauthErr || !code) {
+    const errUrl = new URL(callbackBase)
+    errUrl.searchParams.set('error', oauthErr || 'no_code')
+    errUrl.searchParams.set('state', parsed.dockState)
+    return NextResponse.redirect(errUrl.toString())
+  }
+
+  try {
+    if (provider === 'google') {
+      const result = await exchangeGoogleCode(code)
+      const ok = await verifyGoogleConnection(result.accessToken, result.refreshToken)
+      if (!ok) {
+        const errUrl = new URL(callbackBase)
+        errUrl.searchParams.set('error', 'google_verification_failed')
+        errUrl.searchParams.set('state', parsed.dockState)
+        return NextResponse.redirect(errUrl.toString())
+      }
+      const ticket = mintDockGrantTicket({
+        provider: 'google',
+        codeChallenge: parsed.codeChallenge,
+        dockState: parsed.dockState,
+        accessToken: result.accessToken,
+        refreshToken: result.refreshToken,
+        expiresAt: result.expiresAt ? result.expiresAt.toISOString() : null,
+        accountId: result.email,
+        scopes: ['openid', 'email', 'gmail.readonly', 'gmail.send', 'calendar.readonly', 'calendar.events'],
+      })
+      const okUrl = new URL(callbackBase)
+      okUrl.searchParams.set('ticket', ticket)
+      okUrl.searchParams.set('state', parsed.dockState)
+      return NextResponse.redirect(okUrl.toString())
+    }
+
+    const ghResult = await exchangeGithubCode(code)
+    const ticket = mintDockGrantTicket({
+      provider: 'github',
+      codeChallenge: parsed.codeChallenge,
+      dockState: parsed.dockState,
+      accessToken: ghResult.accessToken,
+      refreshToken: null,
+      expiresAt: null,
+      accountId: ghResult.username,
+      scopes: ['repo', 'notifications', 'read:user'],
+    })
+    const okUrl = new URL(callbackBase)
+    okUrl.searchParams.set('ticket', ticket)
+    okUrl.searchParams.set('state', parsed.dockState)
+    return NextResponse.redirect(okUrl.toString())
+  } catch (err) {
+    const errUrl = new URL(callbackBase)
+    errUrl.searchParams.set(
+      'error',
+      (err instanceof Error ? err.message : 'oauth_exchange_failed').slice(0, 140),
+    )
+    errUrl.searchParams.set('state', parsed.dockState)
+    return NextResponse.redirect(errUrl.toString())
+  }
 }
