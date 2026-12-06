@@ -27,6 +27,18 @@ describe('active runs', () => {
         const runs = activeRunsFrom([row('b', 'gateway', 2_000, 'm2'), row('a', 'tool', 1_000, 'm1'), row('a', 'context', 30_000, 'm1')], now)
         expect(runs.map((r) => r.runId)).toEqual(['a', 'b'])
     })
+    it('ignores housekeeping runs that carry no message id', () => {
+        // File-delivery breadcrumbs (imagery, link send) are logged under a fresh
+        // run id with no message id and no terminal stage. A recent one must not
+        // read as the earlier request still being worked on.
+        expect(activeRunsFrom([row('h', 'tool', 5_000)], now)).toHaveLength(0)
+        expect(activeRunsFrom([row('h', 'context', 1_000), row('h', 'tool', 500)], now)).toHaveLength(0)
+    })
+    it('keeps a real turn active alongside a recent housekeeping run', () => {
+        const runs = activeRunsFrom([row('h', 'tool', 1_000), row('a', 'gateway', 2_000, 'm1')], now)
+        expect(runs.map((r) => r.runId)).toEqual(['a'])
+        expect(runs[0].messageId).toBe('m1')
+    })
 })
 
 describe('steer note', () => {
