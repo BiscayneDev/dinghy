@@ -2,6 +2,7 @@ import { createConnectLink, ensureIdentity, isGoogleConnected, isPayboxConnected
 import { wantsPageResend, latestChatFile, verifiedPage, deliverHostedLink } from '@/lib/files/recover'
 import { fileReply } from '@/lib/files/reply'
 import { assertAccountActive, erasureEnabled, isEraseIntent } from '@/lib/data-portability/erasure-state'
+import { startTurnProgress } from './turn-progress'
 import { withinTurn, TURN_WORK_MS, TURN_DEADLINE_REPLY, TurnDeadlineExceeded } from './turn-budget'
 import { GatewayHttpError, SPEND_CAP_USER_REPLY } from './gateway-log'
 import { runStageRecorder } from './run-stage'
@@ -1019,6 +1020,9 @@ export async function handleSpectrumMessage(space: InboundSpace, message: Inboun
         eyes = tapback(message, '👀')
     }, 6_000)
     eyesTimer.unref?.()
+    // One interim text if the turn is still working after ~40s. Sent straight to the space,
+    // not through the outbox (a stale retry would arrive after the answer) and not saved.
+    const progress = startTurnProgress((t) => space.send(toPlainText(t)))
     let fileTools: ReturnType<typeof fileToolsFor> | null = null
     try {
         // Read tools only for chats bound to a user with Google/PayBox connected;
@@ -1091,6 +1095,7 @@ export async function handleSpectrumMessage(space: InboundSpace, message: Inboun
             const toolOpts = {
                 deadlineAt,
                 onStage,
+                onToolCall: (name: string) => progress.note(name),
                 sender: senderAddress(message.sender) ?? undefined,
                 taskClass: classifyUserTurn(selectDeliverable(full)?.request ?? text),
                 gatewayUrl: GATEWAY_URL,
@@ -1149,6 +1154,7 @@ export async function handleSpectrumMessage(space: InboundSpace, message: Inboun
             gatewayMs: usage.reduce((sum, u) => sum + u.latencyMs, 0),
             workMs: Date.now() - tChatStart,
         }))
+        await progress.stop()
         const tChatEnd = Date.now()
         clearTimeout(eyesTimer)
         const recentAfter = await loadHistory(chatGuid, 6).catch(() => [] as HistoryMessage[])
@@ -1264,6 +1270,7 @@ export async function handleSpectrumMessage(space: InboundSpace, message: Inboun
     } catch (err) {
         // Freeze the current-turn queue before any failure reply. A settled page wins;
         // late background work may be saved for recovery but cannot send in this turn.
+        await progress.stop()
         fileTools?.close()
         if (fileTools?.files().length) {
             await sendText(space, chatGuid, 'reply', 'Here you go.')
@@ -1292,6 +1299,7 @@ export async function handleSpectrumMessage(space: InboundSpace, message: Inboun
         // saves its notice).
         await saveMessage(chatGuid, 'assistant', failureReply).catch((e) => logErr('message save failed', e))
     } finally {
+        await progress.stop()
         fileTools?.close()
         clearTimeout(eyesTimer)
         stopTypingReTap(space, typingHandle)
