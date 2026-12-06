@@ -1168,10 +1168,24 @@ export async function chatWithTools(
             },
             body: JSON.stringify({ ...modelFields(opts.model, routingNow()), messages, tools: defsNow(), tool_choice: 'none', stream: false }),
         })
-    ).catch(async (err) => {
+    ).catch(async (err): Promise<Response | null> => {
         await logGatewayCall(buildCallRow(synthCtx, err instanceof TurnDeadlineExceeded ? 'deadline' : 'error', tFinal))
-        throw err
+        // A source-only search turn that gathered sources but ran out of budget
+        // in final synthesis answers honestly with what it observed (the same
+        // rescue as the tool loop above) instead of ending with nothing.
+        if (!(err instanceof TurnDeadlineExceeded) || !(successfulSearches > 0 && sourceOnly && foundSources.length > 0)) throw err
+        return null
     })
+    if (!res) {
+        await opts.onStage?.('reply_ready', 'source_partial_synthesis_deadline')
+        const links = foundSources.slice(0, 3).map((s) => `${s.title || 'Source'}: ${s.url}`).join('\n')
+        return finish({
+            reply: `The search finished, but I didn't finish checking the options. These are source links, not verified recommendations:\n${links}`,
+            toolCalls: toolCallCount,
+            iterations: MAX_TOOL_ITERATIONS + 1,
+            tainted,
+        })
+    }
     if (!res.ok) {
         const body = await withinTurn(opts.deadlineAt, () => res.text()).catch(() => '')
         const diag = classifyGatewayHttpError(res.status, body)

@@ -79,4 +79,9 @@ describe('webhook deadline wiring', () => {
     expect(handler).toContain("await sendText(space, chatGuid, 'error_notice', TURN_DEADLINE_REPLY)")
     expect(handler).toContain("await saveMessage(chatGuid, 'assistant', TURN_DEADLINE_REPLY)")
   })
+  it('persists failure notices so a failed turn does not look unanswered', () => {
+    const handler = readFileSync('src/lib/spectrum/handler.ts', 'utf8')
+    expect(handler).toContain("await sendText(space, chatGuid, 'error_notice', failureReply)")
+    expect(handler).toContain("await saveMessage(chatGuid, 'assistant', failureReply)")
+  })
 })
