@@ -106,3 +106,37 @@ describe('researched file after a failed binding repair', () => {
         expect(r.deliverable).toEqual({ kind: 'note', state: 'completed' })
     })
 })
+
+describe('last-resort file build', () => {
+    it('makes the file when shape validation exhausted without one, instead of replying "not completed"', async () => {
+        let forcedFiles = 0
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async (_u: unknown, init: { body: string }) => {
+                const b = JSON.parse(init.body)
+                if (b.tool_choice?.function?.name === 'create_file') {
+                    forcedFiles++
+                    // First two attempts are prose (fail the list shape check); the last-resort attempt is a real list.
+                    const body = forcedFiles <= 2 ? 'Several private clubs exist in Marbella and they are all quite nice places to visit.' : '- Club One: rooftop bar\n- Club Two: weekly dinners\n\nNot found or not checked: membership fees'
+                    return new Response(JSON.stringify(call('create_file', { title: 'Clubs', body }, `f${forcedFiles}`)))
+                }
+                if (b.tool_choice === 'none') return new Response(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: 'Made the file. Fees were not found.' } }] }))
+                return new Response(JSON.stringify(call('web_search', { query: 'q' }, `s${Math.random()}`)))
+            })
+        )
+        const { search, create } = tools()
+        search.execute = vi.fn(async () => ({ success: true, data: { results: [] } })) as never
+        const stages: string[] = []
+        const r = await chatWithTools(
+            [{ role: 'user', content: 'Make a list of private clubs in Marbella' }],
+            { gatewayUrl: 'https://gateway.test', apiKey: 'k', model: 'auto', onStage: async (s: string, d?: string) => void stages.push(`${s}:${d}`) } as never,
+            [search as never, create as never],
+            ctx
+        )
+        expect(stages).toContain('tool:build:last_resort:ok')
+        expect(create.execute).toHaveBeenCalledTimes(1)
+        expect((create.execute.mock.calls[0] as unknown as [{ body: string }])[0].body).toContain('Not found or not checked')
+        expect(r.deliverable).toEqual({ kind: 'list', state: 'completed' })
+        expect(r.reply).not.toContain("wasn't completed")
+    })
+})

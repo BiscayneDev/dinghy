@@ -50,7 +50,7 @@ describe('requested file validation correction',()=>{
   const req=harness([call('web_search'),call('create_file',{body:'- {{source:src99.title}}'}),call('create_file',{body:'- {{source:src1.published_date}}'}),stop('Dates are unknown. Let me know if you want me to keep trying.')]),file=tool('create_file'),stage=vi.fn(async()=>{})
   const result=await chatWithTools(ask,{...opts,onStage:stage},[tool('web_search',hits),file],ctx)
   expect(req).toHaveLength(4);expect(file.execute).toHaveBeenCalledOnce()
-  expect(JSON.stringify(file.execute.mock.calls[0][0])).toContain('Sources found (not verified line by line)')
+  expect(JSON.stringify((file.execute as any).mock.calls[0][0])).toContain('Sources found (not verified line by line)')
   expect(stage).toHaveBeenCalledWith('tool','invalid:source_binding:unknown_reference');expect(stage).toHaveBeenCalledWith('tool','binding:lenient_fallback:unknown_field')
   expect(result.reply).toContain('Dates are unknown.');expect(result.reply).not.toContain('Let me know');expect(result.deliverable?.state).toBe('completed')
  })
