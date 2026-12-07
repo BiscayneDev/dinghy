@@ -40,7 +40,58 @@ export function selectDeliverable(history: Line[]): DeliverableContract | null {
     if (previous && /^\s*(?:no[,!: ]|actually\b|i meant\b|not\b|instead\b|correction\b)/i.test(current) && current.trim().length >= 8) {
         return { ...previous, request: `${previous.request}\n\nLatest user correction (supersedes conflicting details above): ${current}` }
     }
-    return /\b(?:make|create|send|do|try)\b[^.!?\n]{0,50}\b(?:one|it|again)\b/i.test(current) ? previous : null
+    const retry = /\b(?:make|create|send|do|try)\b[^.!?\n]{0,50}\b(?:one|it|again)\b/i.test(current) ? previous : null
+    return retry ?? stickyDeliverable(history)
+}
+
+const CONTINUATION =
+    /^\s*(?:(?:please\s+)?(?:try|do|run|pull|redo|check|search|look)\b[^.!?\n]{0,40}\b(?:again|once more)\b|again\b|(?:you(?:'|\u2019)?re|you are|that(?:'|\u2019)?s|it(?:'|\u2019)?s|this is)\b[^.!?\n]{0,50}\b(?:missing|incomplete|wrong|short|not (?:all|everything|complete))|still missing|(?:add|include|also|update|fix|redo)\b)/i
+const ACK = /^\s*(?:thanks|thank you|thx|ty|ok|okay|cool|great|nice|perfect|lol|haha|got it)\b/i
+const FAILURE_NOTICE = /\b(?:hit its time limit|ran out of time|wasn't completed|something went wrong)\b/i
+const STICKY_WINDOW = 14
+
+/**
+ * A follow-up on a requested deliverable ("try again", "you're missing some",
+ * "all American and my gmail" after a question, a short complaint after a
+ * failure notice) is still that deliverable. Without this, only the first
+ * message of a flights-list thread carried the file contract; every retry ran
+ * as plain chat, searched until the budget ended, and never built the file.
+ */
+export function stickyDeliverable(history: Line[]): DeliverableContract | null {
+    let last = history.length - 1
+    while (last >= 0 && history[last].role !== 'user') last--
+    if (last < 0) return null
+    const current = history[last].content ?? ''
+    if (!current.trim() || deliverableCancelled(current) || ACK.test(current) || classify(current)) return null
+    const window = history.slice(Math.max(0, last - STICKY_WINDOW), last)
+    const prevAssistant = [...window].reverse().find((m) => m.role === 'assistant')?.content ?? ''
+    const words = current.trim().split(/\s+/).length
+    const isQuestion = /\?\s*$/.test(current.trim())
+    const continues =
+        CONTINUATION.test(current) ||
+        (words <= 24 && !isQuestion && (FAILURE_NOTICE.test(prevAssistant) || /\?\s*$/.test(prevAssistant.trim())))
+    if (!continues) return null
+    // Anchor: the latest earlier user message that is itself a deliverable ask,
+    // else the user message that led to a file the assistant already sent. An
+    // unrelated question in between ends the thread.
+    let broken = false
+    for (let i = window.length - 1; i >= 0; i--) {
+        const m = window[i]
+        if (m.role === 'user') {
+            const own = classify(m.content)
+            if (own) return broken ? null : { ...own, request: `${own.request}\n\nFollow-up from the user: ${current}` }
+            if (/\?\s*$/.test(m.content.trim()) && !CONTINUATION.test(m.content)) broken = true
+        } else if (/\[\s*(?:sent )?file:/i.test(m.content)) {
+            if (broken) return null
+            for (let k = i - 1; k >= 0; k--) {
+                if (window[k].role === 'user' && !CONTINUATION.test(window[k].content)) {
+                    return { kind: 'note', request: `${window[k].content}\n\nFollow-up from the user: ${current}` }
+                }
+            }
+            return null
+        }
+    }
+    return null
 }
 
 export function contractNote(c: DeliverableContract): string {
