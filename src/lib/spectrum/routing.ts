@@ -51,10 +51,10 @@ export function maxTierOverride(): 'economy' | 'standard' | 'frontier' | undefin
 }
 
 /** Request model + body extension for a gateway call. */
-export function modelFields(pinned: string, routing: RoutingPrefs | undefined): { model: string; shipyard?: RoutingPrefs } {
+export function modelFields(pinned: string, routing: RoutingPrefs | undefined, attemptTimeoutMs = 15_000): { model: string; shipyard?: RoutingPrefs } {
     const max_tier = maxTierOverride()
     return routing
-        ? { model: 'auto', shipyard: { ...routing, attempt_timeout_ms: 15_000, ...(max_tier ? { max_tier } : {}) } }
+        ? { model: 'auto', shipyard: { ...routing, attempt_timeout_ms: attemptTimeoutMs, ...(max_tier ? { max_tier } : {}) } }
         : { model: pinned }
 }
 
