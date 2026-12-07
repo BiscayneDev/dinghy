@@ -3,7 +3,7 @@ import { jevUiEnabled, uiDecisionNote, catalogueOutputError, type UiDecision } f
 import { generationTool } from '@/lib/pages/generate-tool'
 import { generatedPage } from '@/lib/pages/runtime'
 import { researchFollowup, prematureResearchReply, stripPermissionOffer, RESEARCH_RECOVERY_NOTE, inputSchemaError } from './recovery'
-import { SourceRecords, bindFileSources, sourceBindingErrorCode, sourceResultEnvelope, SOURCE_BINDING_NOTE } from '@/lib/files/source-records'
+import { SourceRecords, bindFileSources, bindFileSourcesLenient, sourceBindingErrorCode, sourceResultEnvelope, SOURCE_BINDING_NOTE } from '@/lib/files/source-records'
 import { selectDeliverable, contractNote, deliverablePageError, deliverableOutcome, truthfulDeliverableReply, type DeliverableContract } from '@/lib/files/deliverable-contract'
 import { mapSourceUrls, MAP_ARTIFACT_NOTE } from '@/lib/files/map-artifact'
 import { isRetailAvailability, unmatchedPlacesReply } from '@/lib/places/intent'
@@ -488,6 +488,7 @@ const MAX_TOOL_ITERATIONS = 8
 // rounds, instead of searching until the budget is gone. Itineraries need more.
 export const EARLY_BUILD_ITERATION = 4
 export const EARLY_BUILD_ITINERARY_ITERATION = 6
+const LAST_RESORT_MIN_MS = 25_000
 const EARLY_BUILD_NOTE =
     'Research is done for this turn. Call create_file now with the full body, using only what the tool results already returned. Do not search or read anything else. End the file with a short "Not found or not checked" section that says plainly what you could not find or verify. Never invent items to fill gaps.'
 const EMPTY_REPLY_NOTE =
@@ -780,7 +781,8 @@ export async function chatWithTools(
 
         const t0 = Date.now()
         const rescueEligible = successfulSearches > 0 && sourceOnly && foundSources.length > 0 && opts.deadlineAt !== undefined
-        const callDeadline = rescueEligible ? Math.min(opts.deadlineAt! - 8_000, Date.now() + 25_000) : opts.deadlineAt
+        // A turn that owes a file needs the whole remaining window to write it; the short rescue cap is for plain search answers.
+        const callDeadline = rescueEligible ? (contract ? opts.deadlineAt! - 8_000 : Math.min(opts.deadlineAt! - 8_000, Date.now() + 25_000)) : opts.deadlineAt
 
         let res: Response
         try {
@@ -1035,7 +1037,15 @@ export async function chatWithTools(
                     if (call.function.name === 'create_file') {
                         const linked = sourceRecords.bindObservedLinks(input)
                         if (linked.count) await opts.onStage?.('tool', 'binding:observed_links')
-                        const bound = bindFileSources(linked.input, sourceRecords, Boolean(contract) && sourceRecords.size() > 0)
+                        let bound: ReturnType<typeof bindFileSources> = bindFileSources(linked.input, sourceRecords, Boolean(contract) && sourceRecords.size() > 0)
+                        if ('error' in bound && correctingFile && sourceRecords.size() > 0) {
+                            // The one repair already failed. Publish with plain text and a labeled source list instead of ending with no file.
+                            const lenient = bindFileSourcesLenient(linked.input, sourceRecords)
+                            if (!('error' in lenient)) {
+                                await opts.onStage?.('tool', `binding:lenient_fallback:${sourceBindingErrorCode(bound.error)}`)
+                                bound = { input: lenient.input, count: lenient.count, usedSources: [] }
+                            }
+                        }
                         if ('error' in bound) {
                             validationFailures++
                             await opts.onStage?.('tool', `invalid:source_binding:${sourceBindingErrorCode(bound.error)}`)
@@ -1171,6 +1181,68 @@ export async function chatWithTools(
         if (fileValidationPending && (fileRepairAttempted || validationFailures >= 2 || (opts.deadlineAt !== undefined && opts.deadlineAt - Date.now() < 20_000))) {
             await opts.onStage?.('tool', 'repair:file_exhausted')
             break toolLoop
+        }
+    }
+
+    // Last resort: a requested file is never left unmade while there is time to make it.
+    // One forced create_file from what the turn already gathered; bindings that do not
+    // resolve are dropped and the sources read are listed, so gaps are stated, not hidden.
+    const fileTool = tools.find((t) => t.name === 'create_file')
+    if (
+        contract &&
+        !mapArtifact &&
+        !deliverableCompleted &&
+        !pageAttempted && // a file call already executed (even if its result is unknown): never risk a duplicate
+        fileTool &&
+        !(tainted && privateRouteEnforced()) &&
+        (opts.deadlineAt === undefined || opts.deadlineAt - Date.now() >= LAST_RESORT_MIN_MS)
+    ) {
+        await opts.onStage?.('tool', 'build:last_resort')
+        try {
+            const lastMessages = [...messages, { role: 'system', content: EARLY_BUILD_NOTE }]
+            const lastRes = await withinTurn(opts.deadlineAt === undefined ? undefined : opts.deadlineAt - 10_000, (signal) =>
+                fetch(`${opts.gatewayUrl}/v1/chat/completions`, {
+                    signal,
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${opts.apiKey}`, ...hintHeaders(opts.taskClass && classForIteration(opts.taskClass, 2), false) },
+                    body: JSON.stringify({
+                        ...modelFields(opts.model, routingNow()),
+                        messages: lastMessages,
+                        tools: defsNow().filter((t) => t.function.name === 'create_file'),
+                        tool_choice: { type: 'function', function: { name: 'create_file' } },
+                        stream: false,
+                    }),
+                })
+            )
+            const lastData = lastRes.ok ? ((await withinTurn(opts.deadlineAt, () => lastRes.json())) as { choices?: { message?: { tool_calls?: { id: string; function: { name: string; arguments: string } }[] } }[] }) : null
+            const lastCall = lastData?.choices?.[0]?.message?.tool_calls?.find((c) => c.function?.name === 'create_file')
+            if (lastCall) {
+                let args: unknown
+                try {
+                    args = JSON.parse(lastCall.function.arguments || '{}')
+                } catch {
+                    args = undefined
+                }
+                const linked = sourceRecords.bindObservedLinks(args)
+                const prepared = sourceRecords.size() > 0 ? bindFileSourcesLenient(linked.input, sourceRecords) : { input: linked.input }
+                const body = (prepared as { input?: { body?: unknown } }).input?.body
+                if (!('error' in prepared) && typeof body === 'string' && body.trim().length > 40 && !inputSchemaError(prepared.input, fileTool.inputSchema)) {
+                    opts.onToolCall?.('create_file')
+                    const made = await withinTurn(opts.deadlineAt, (signal) => fileTool.execute(prepared.input, { ...ctx, signal, photosOk: !tainted }))
+                    toolCallCount++
+                    messages.push(
+                        { role: 'assistant', content: null, tool_calls: [lastCall] },
+                        { role: 'tool', tool_call_id: lastCall.id, content: JSON.stringify(made.success ? { ok: true, note: 'The file was created and queued for delivery. Say what is in it and what could not be found.' } : { error: made.error ?? 'file failed' }) }
+                    )
+                    if (made.success) {
+                        deliverableCompleted = true
+                        await opts.onStage?.('tool', 'build:last_resort:ok')
+                    }
+                }
+            }
+        } catch (err) {
+            if (err instanceof TurnDeadlineExceeded && opts.deadlineAt !== undefined && opts.deadlineAt - Date.now() < 5_000) throw err
+            await opts.onStage?.('tool', 'build:last_resort:failed')
         }
     }
 
