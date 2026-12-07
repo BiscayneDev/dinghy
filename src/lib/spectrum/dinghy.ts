@@ -489,6 +489,12 @@ const MAX_TOOL_ITERATIONS = 8
 export const EARLY_BUILD_ITERATION = 4
 export const EARLY_BUILD_ITINERARY_ITERATION = 6
 const LAST_RESORT_MIN_MS = 25_000
+// A turn that owes a file writes a long body from a large prompt; 15s per provider attempt is too short for that.
+const FILE_ATTEMPT_MS = 45_000
+const GATEWAY_RECOVERY_MIN_MS = 40_000
+const RECOVERY_TOOL_RESULT_CHARS = 2_500
+const trimToolResults = (msgs: Record<string, unknown>[]): Record<string, unknown>[] =>
+    msgs.map((m) => (m.role === 'tool' && typeof m.content === 'string' && m.content.length > RECOVERY_TOOL_RESULT_CHARS ? { ...m, content: m.content.slice(0, RECOVERY_TOOL_RESULT_CHARS) + '…' } : m))
 const EARLY_BUILD_NOTE =
     'Research is done for this turn. Call create_file now with the full body, using only what the tool results already returned. Do not search or read anything else. End the file with a short "Not found or not checked" section that says plainly what you could not find or verify. Never invent items to fill gaps.'
 const EMPTY_REPLY_NOTE =
@@ -660,6 +666,10 @@ export async function chatWithTools(
     let completionMode = false
     let emptyRetried = false
     let earlyBuildNoted = false
+    let gatewayRecovery = false
+    const fileTurn = Boolean(contract) && !mapArtifact && tools.some((t) => t.name === 'create_file')
+    const attemptMs = (remainingMs: number) => Math.max(15_000, Math.min(FILE_ATTEMPT_MS, remainingMs - 10_000))
+    const canRecoverGateway = () => fileTurn && !pageAttempted && !deliverableCompleted && !(tainted && privateRouteEnforced()) && (opts.deadlineAt === undefined || opts.deadlineAt - Date.now() >= GATEWAY_RECOVERY_MIN_MS)
 
     let uiDecision: UiDecision | undefined
     let generatedBlock: string | undefined
@@ -796,7 +806,7 @@ export async function chatWithTools(
                         ...hintHeaders(opts.taskClass && classForIteration(opts.taskClass, iteration), true),
                     },
                     body: JSON.stringify({
-                        ...modelFields(opts.model, routingNow()),
+                        ...(fileTurn && iteration >= 2 ? modelFields(opts.model, routingNow(), attemptMs(remaining)) : modelFields(opts.model, routingNow())),
                         messages,
                         tools: offered,
                         ...(completionMode && offered.length === 0
@@ -814,6 +824,11 @@ export async function chatWithTools(
             )
         } catch (err) {
             await logGatewayCall(buildCallRow(loopCtx(iteration, offered.length), err instanceof TurnDeadlineExceeded ? 'deadline' : 'error', t0))
+            if (!(err instanceof TurnDeadlineExceeded) && canRecoverGateway()) {
+                gatewayRecovery = true
+                await opts.onStage?.('tool', 'gateway:file_turn_recovery')
+                break toolLoop
+            }
             if (!(err instanceof TurnDeadlineExceeded) || !rescueEligible) throw err
             await opts.onStage?.('reply_ready', 'source_partial_gateway_timeout')
             const links = foundSources.slice(0, 3).map((s) => `${s.title || 'Source'}: ${s.url}`).join('\n')
@@ -829,6 +844,11 @@ export async function chatWithTools(
             const body = await withinTurn(opts.deadlineAt, () => res.text()).catch(() => '')
             const diag = classifyGatewayHttpError(res.status, body)
             await logGatewayCall(buildCallRow(loopCtx(iteration, offered.length), 'http_error', t0, res, undefined, Date.now(), diag))
+            if (res.status >= 500 && canRecoverGateway()) {
+                gatewayRecovery = true
+                await opts.onStage?.('tool', 'gateway:file_turn_recovery')
+                break toolLoop
+            }
             throw new GatewayHttpError(res.status, diag, res.statusText)
         }
 
@@ -1199,14 +1219,14 @@ export async function chatWithTools(
     ) {
         await opts.onStage?.('tool', 'build:last_resort')
         try {
-            const lastMessages = [...messages, { role: 'system', content: EARLY_BUILD_NOTE }]
+            const lastMessages = [...(gatewayRecovery ? trimToolResults(messages) : messages), { role: 'system', content: EARLY_BUILD_NOTE }]
             const lastRes = await withinTurn(opts.deadlineAt === undefined ? undefined : opts.deadlineAt - 10_000, (signal) =>
                 fetch(`${opts.gatewayUrl}/v1/chat/completions`, {
                     signal,
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${opts.apiKey}`, ...hintHeaders(opts.taskClass && classForIteration(opts.taskClass, 2), false) },
                     body: JSON.stringify({
-                        ...modelFields(opts.model, routingNow()),
+                        ...modelFields(opts.model, routingNow(), attemptMs(opts.deadlineAt === undefined ? FILE_ATTEMPT_MS : opts.deadlineAt - Date.now())),
                         messages: lastMessages,
                         tools: defsNow().filter((t) => t.function.name === 'create_file'),
                         tool_choice: { type: 'function', function: { name: 'create_file' } },
