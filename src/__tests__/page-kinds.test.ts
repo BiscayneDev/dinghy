@@ -120,6 +120,13 @@ describe('page hero', () => {
         expect(page('Just text.')).not.toContain('class="band hero')
         expect(page('Just text.')).toContain('class="band"')
     })
+    it('stay with a dash placeholder price shows the hotel name, never a bare dash', () => {
+        const h = page(':::stay\nMarbella Club | — | — | Golden Mile | Iconic | \n:::')
+        expect(h).toMatch(/hero-n hero-title">Marbella Club</)
+        expect(h).not.toMatch(/hero-n[^>]*>—</)
+        expect(h).not.toContain('★ —')
+        expect(h).not.toContain('st-p">—')
+    })
     it('stay without a photo gets a colour hero and no credit note', () => {
         const h = page(':::stay\nHarbor Inn | $2,680 | 4.6 | x | y |\n:::')
         expect(h).toContain('hero hero-stay')

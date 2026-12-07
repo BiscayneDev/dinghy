@@ -22,7 +22,7 @@ export const LOCAL_IMG = /^img\/[a-z0-9][a-z0-9-]{0,60}\.(?:jpg|jpeg|png|webp)$/
 const img = (p?: string) => (p && LOCAL_IMG.test(p) ? p : '')
 
 /** Explicit uncertainty is body content, never a decorative price/rating. */
-export const knownValue = (value?:string):string => /^(?:unknown|unverified|not (?:checked|verified|available)|n\/?a|to (?:confirm|check)|tbc|tbd)$/i.test((value??'').trim()) ? '' : value??''
+export const knownValue = (value?:string):string => /^(?:[-\u2012-\u2015\u2212?]+|unknown|unverified|not (?:checked|verified|available)|n\/?a|to (?:confirm|check)|tbc|tbd)$/i.test((value??'').trim()) ? '' : value??''
 
 /** Stable 0-359 hue from a title, so a card with no photo still gets its own colour. */
 export function hue(s: string): number {
