@@ -1,4 +1,4 @@
-import { selectDeliverable, type DeliverableContract } from '@/lib/files/deliverable-contract'
+import { selectDeliverable, stickyDeliverable, type DeliverableContract } from '@/lib/files/deliverable-contract'
 import { deliverableIntentEnabled, selectDeliverableModelOwned } from '@/lib/files/deliverable-intent'
 import { GATEWAY_URL, SHIPYARD_API_KEY } from './config'
 
@@ -7,7 +7,7 @@ const ctx = (full: Line[], n: number) => JSON.stringify(full.slice(-n).map((m) =
 
 export async function decideTurnDeliverable(o: { text: string; full: Line[]; sender?: string }): Promise<DeliverableContract | null> {
     if (deliverableIntentEnabled(o.sender)) {
-        return selectDeliverableModelOwned({
+        const decided = await selectDeliverableModelOwned({
             gatewayUrl: GATEWAY_URL,
             apiKey: SHIPYARD_API_KEY ?? '',
             request: o.text,
@@ -15,6 +15,7 @@ export async function decideTurnDeliverable(o: { text: string; full: Line[]; sen
             signal: AbortSignal.timeout(8000),
             legacy: () => selectDeliverable(o.full),
         })
+        return decided ?? stickyDeliverable(o.full)
     }
     return selectDeliverable(o.full)
 }

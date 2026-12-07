@@ -484,6 +484,12 @@ export async function chat(
 }
 
 const MAX_TOOL_ITERATIONS = 8
+// A requested file (list, note, comparison) is built once research has had a few
+// rounds, instead of searching until the budget is gone. Itineraries need more.
+export const EARLY_BUILD_ITERATION = 4
+export const EARLY_BUILD_ITINERARY_ITERATION = 6
+const EARLY_BUILD_NOTE =
+    'Research is done for this turn. Call create_file now with the full body, using only what the tool results already returned. Do not search or read anything else. End the file with a short "Not found or not checked" section that says plainly what you could not find or verify. Never invent items to fill gaps.'
 const EMPTY_REPLY_NOTE =
     'Your last turn produced no text. Answer now in plain text from what you have already read or recalled: say plainly what you found and what is still unverified. If you can build the requested document, call create_file instead. Keep any reasoning short.'
 const TOOL_TIMEOUT_MS = 15_000
@@ -652,6 +658,7 @@ export async function chatWithTools(
     let pageRetry = false
     let completionMode = false
     let emptyRetried = false
+    let earlyBuildNoted = false
 
     let uiDecision: UiDecision | undefined
     let generatedBlock: string | undefined
@@ -731,10 +738,24 @@ export async function chatWithTools(
             messages.push({ role: 'system', content: RESEARCH_FINISH })
         }
 
+        const buildNow =
+            Boolean(contract) &&
+            !mapArtifact &&
+            !pageAttempted &&
+            !deliverableCompleted &&
+            !fileValidationPending &&
+            tools.some((t) => t.name === 'create_file') &&
+            iteration >= (contract!.kind === 'itinerary' ? EARLY_BUILD_ITINERARY_ITERATION : EARLY_BUILD_ITERATION)
+        if (buildNow && !earlyBuildNoted) {
+            earlyBuildNoted = true
+            await opts.onStage?.('tool', 'build:early')
+            messages.push({ role: 'system', content: EARLY_BUILD_NOTE })
+        }
+
         const toolDefs = defsNow()
         const mapReady = mapSources.length > 0 || (mapResearchRead && foundSources.length > 0)
         const forceTool =
-            (fileValidationPending ? 'create_file' : undefined) ??
+            (fileValidationPending || buildNow ? 'create_file' : undefined) ??
             recoveryTool ??
             (contextualResearch && !mapResearchRead ? (successfulSearches > 0 ? 'web_fetch' : 'web_search') : undefined) ??
             (pageRetry && !mapArtifact
@@ -751,7 +772,7 @@ export async function chatWithTools(
                     ? 'web_search'
                     : opts.forceTool)
 
-        const offered = fileValidationPending
+        const offered = fileValidationPending || buildNow
             ? toolDefs.filter((t) => t.function.name === 'create_file')
             : completionMode
               ? toolDefs.filter((t) => t.function.name !== 'web_search' && (!pageAttempted || t.function.name !== 'create_file'))
@@ -778,7 +799,7 @@ export async function chatWithTools(
                         tools: offered,
                         ...(completionMode && offered.length === 0
                             ? { tool_choice: 'none' }
-                            : (iteration === 1 || mapArtifact || pageRetry || Boolean(recoveryTool) || fileValidationPending || (contextualResearch && !mapResearchRead)) &&
+                            : (iteration === 1 || mapArtifact || pageRetry || buildNow || Boolean(recoveryTool) || fileValidationPending || (contextualResearch && !mapResearchRead)) &&
                                 forceTool &&
                                 !(tainted && egressPolicy() === 'block' && isHardBlockTool(forceTool)) &&
                                 offered.some((t) => t.function.name === forceTool)
