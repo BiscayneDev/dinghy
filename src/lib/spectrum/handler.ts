@@ -6,6 +6,9 @@ import { startTurnProgress } from './turn-progress'
 import { withinTurn, TURN_WORK_MS, TURN_DEADLINE_REPLY, TurnDeadlineExceeded } from './turn-budget'
 import { GatewayHttpError, SPEND_CAP_USER_REPLY } from './gateway-log'
 import { runStageRecorder } from './run-stage'
+import { classifyComplaint, createSignalCollector, feedbackLoopEnabled } from '@/lib/feedback/flags'
+import { parseLessonCommand, runLessonCommand } from '@/lib/feedback/commands'
+import { loadLessonsBlock, recordFlags } from '@/lib/feedback/store'
 import { handleDockInbound } from '@/lib/dock/service'
 import { dockDepsWithSend } from '@/lib/dock/runtime'
 import { dockToolsFor, loadLinkedDockForChat } from '@/lib/dock/tool'
@@ -574,6 +577,20 @@ export async function handleSpectrumMessage(space: InboundSpace, message: Inboun
         }
     }
 
+    // Owner: review feedback lessons ("lessons", "approve lesson 3", "reject lesson 3").
+    if (textIntents && role === 'owner' && feedbackLoopEnabled()) {
+        const lc = parseLessonCommand(text)
+        if (lc) {
+            try {
+                await sendText(space, chatGuid, 'reply', await runLessonCommand(lc, chatGuid))
+            } catch (err) {
+                logErr('lesson command failed', err)
+                await sendText(space, chatGuid, 'error_notice', "Couldn't reach the lessons right now. Try again in a moment.")
+            }
+            return
+        }
+    }
+
     // Owner: email waitlist invites ("invite next 5", "invite someone@x.com").
     if (textIntents && role === 'owner') {
         const wl = parseWaitlistInviteCommand(text)
@@ -655,7 +672,7 @@ export async function handleSpectrumMessage(space: InboundSpace, message: Inboun
 
     const t0 = Date.now()
     // Memory loads in parallel with history; any failure means no memory.
-    const [memory, history, loadedFacts] = await Promise.all([
+    const [memory, history, loadedFacts, lessonsBlock] = await Promise.all([
         loadMemoryContext(chatGuid, text).catch((err) => {
             logErr('memory load failed', err)
             return EMPTY_MEMORY
@@ -668,9 +685,11 @@ export async function handleSpectrumMessage(space: InboundSpace, message: Inboun
             logErr('facts load failed', err)
             return [] as DinghyFact[]
         }),
+        // Owner-approved lessons only, capped, read-only. Failure means no lessons.
+        loadLessonsBlock().catch(() => ''),
     ])
     const facts = productFactsFor(role, loadedFacts)
-    const memoryBlock = renderMemoryBlock(memory)
+    const memoryBlock = renderMemoryBlock(memory) + lessonsBlock
     const tContext = Date.now()
     // The opener is for a genuinely new chat only: no history and no
     // profile. dinghy_facts are product-wide context (every chat has them),
@@ -1010,7 +1029,10 @@ export async function handleSpectrumMessage(space: InboundSpace, message: Inboun
     // what (if any) deliverable every turn asks for; otherwise the deterministic selector runs.
     const deliverable = await decideTurnDeliverable({ text, full, sender: senderAddress(message.sender) ?? undefined })
     const deadlineAt = turnStartedAt + TURN_WORK_MS
-    const onStage = runStageRecorder(chatGuid, message.id)
+    // Failure stages are also watched for the feedback loop (flags only, no text).
+    const signals = createSignalCollector()
+    const onStage = signals.wrap(runStageRecorder(chatGuid, message.id))
+    const complaint = classifyComplaint(text, history.some((m) => m.role === 'assistant'))
     const tChatStart = Date.now()
     const typingHandle = startTypingReTap(space)
     // 👀 on their message when a turn runs long (tools, files). Once the answer
@@ -1303,5 +1325,7 @@ export async function handleSpectrumMessage(space: InboundSpace, message: Inboun
         fileTools?.close()
         clearTimeout(eyesTimer)
         stopTypingReTap(space, typingHandle)
+        // After the reply is out: turn failures and complaints into flags. Never throws.
+        await recordFlags(chatGuid, signals.finish({ deliverable: deliverable?.kind, filesMade: fileTools?.files().length ?? 0, complaint }))
     }
         }
