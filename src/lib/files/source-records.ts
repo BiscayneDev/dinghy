@@ -72,6 +72,7 @@ export class SourceRecords {
     pageUrl(source:string):string|null { return this.records.find(x=>x.id===source)?.url??null }
     pageIds() { return this.records.filter(r=>r.origin==='page' && r.content).map(r=>r.id) }
     size() { return this.records.length }
+    list(): readonly SourceRecord[] { return this.records }
     available() { return this.records.map(r => ({id:r.id,fields:fields.filter(f=>r[f]!==null)})) }
 }
 
@@ -139,6 +140,45 @@ export function bindFileSources(input: unknown, records: SourceRecords, required
     }
     if (typeof next.body === 'string' && next.body.length > 60_000) return {error:'Bound body is too long (max 60000 characters). Reduce source excerpts.'}
     return { input: next, count, usedSources:[...used.values()] }
+}
+
+export const LENIENT_SOURCES_HEADING = '## Sources found (not verified line by line)'
+const LENIENT_MAX_SOURCES = 8
+
+/**
+ * Last resort after the one binding repair failed: publish the file anyway so
+ * research never ends with no file. Bindings that resolve are expanded exactly
+ * like bindFileSources; bindings that do not are removed, never guessed. The
+ * server then appends the sources the research actually read, with a plain
+ * label that the text above was not checked word for word against them.
+ */
+export function bindFileSourcesLenient(input: unknown, records: SourceRecords): { input: unknown; count: number; dropped: number } | { error: string } {
+    if (!input || typeof input !== 'object') return { error: 'File input required.' }
+    const i = input as Record<string, unknown>
+    if (typeof i.body !== 'string' || !i.body.trim()) return { error: 'File body required.' }
+    let dropped = 0
+    const clean = (raw: unknown, field: string): unknown => {
+        if (typeof raw !== 'string') return raw
+        return raw.replace(/\{\{source:[^}]*\}\}/g, (token) => {
+            const one = bindFileSources({ title: '', body: field === 'body' ? token : '' }, records)
+            if (field === 'body' && !('error' in one)) return (one.input as { body: string }).body.replace(/\n\n## Source provenance[\s\S]*$/, '')
+            dropped++
+            return ''
+        }).replace(/\{\{source:[^\n]*$/g, () => { dropped++; return '' })
+    }
+    const body = clean(i.body, 'body') as string
+    const next: Record<string, unknown> = { ...i, title: clean(i.title, 'title'), body }
+    if (typeof i.subtitle === 'string') next.subtitle = clean(i.subtitle, 'subtitle')
+    const seen = new Set<string>()
+    const rows: string[] = []
+    for (const r of records.list()) {
+        if (seen.has(r.url) || rows.length >= LENIENT_MAX_SOURCES) continue
+        seen.add(r.url)
+        rows.push(`- ${literal(r.title ?? 'Source')}: ${r.url}`)
+    }
+    if (rows.length) next.body = `${body.trimEnd()}\n\n${LENIENT_SOURCES_HEADING}\nThese are the pages the research read. The text above was written from them and was not checked against them word for word.\n\n${rows.join('\n')}`
+    if (typeof next.body === 'string' && next.body.length > 60_000) return { error: 'Bound body is too long (max 60000 characters).' }
+    return { input: next, count: rows.length, dropped }
 }
 
 /** Keep immutable IDs and literal content prefixes visible without duplicating

@@ -3,7 +3,7 @@ import { jevUiEnabled, uiDecisionNote, catalogueOutputError, type UiDecision } f
 import { generationTool } from '@/lib/pages/generate-tool'
 import { generatedPage } from '@/lib/pages/runtime'
 import { researchFollowup, prematureResearchReply, stripPermissionOffer, RESEARCH_RECOVERY_NOTE, inputSchemaError } from './recovery'
-import { SourceRecords, bindFileSources, sourceBindingErrorCode, sourceResultEnvelope, SOURCE_BINDING_NOTE } from '@/lib/files/source-records'
+import { SourceRecords, bindFileSources, bindFileSourcesLenient, sourceBindingErrorCode, sourceResultEnvelope, SOURCE_BINDING_NOTE } from '@/lib/files/source-records'
 import { selectDeliverable, contractNote, deliverablePageError, deliverableOutcome, truthfulDeliverableReply, type DeliverableContract } from '@/lib/files/deliverable-contract'
 import { mapSourceUrls, MAP_ARTIFACT_NOTE } from '@/lib/files/map-artifact'
 import { isRetailAvailability, unmatchedPlacesReply } from '@/lib/places/intent'
@@ -780,7 +780,8 @@ export async function chatWithTools(
 
         const t0 = Date.now()
         const rescueEligible = successfulSearches > 0 && sourceOnly && foundSources.length > 0 && opts.deadlineAt !== undefined
-        const callDeadline = rescueEligible ? Math.min(opts.deadlineAt! - 8_000, Date.now() + 25_000) : opts.deadlineAt
+        // A turn that owes a file needs the whole remaining window to write it; the short rescue cap is for plain search answers.
+        const callDeadline = rescueEligible ? (contract ? opts.deadlineAt! - 8_000 : Math.min(opts.deadlineAt! - 8_000, Date.now() + 25_000)) : opts.deadlineAt
 
         let res: Response
         try {
@@ -1035,7 +1036,15 @@ export async function chatWithTools(
                     if (call.function.name === 'create_file') {
                         const linked = sourceRecords.bindObservedLinks(input)
                         if (linked.count) await opts.onStage?.('tool', 'binding:observed_links')
-                        const bound = bindFileSources(linked.input, sourceRecords, Boolean(contract) && sourceRecords.size() > 0)
+                        let bound: ReturnType<typeof bindFileSources> = bindFileSources(linked.input, sourceRecords, Boolean(contract) && sourceRecords.size() > 0)
+                        if ('error' in bound && correctingFile && sourceRecords.size() > 0) {
+                            // The one repair already failed. Publish with plain text and a labeled source list instead of ending with no file.
+                            const lenient = bindFileSourcesLenient(linked.input, sourceRecords)
+                            if (!('error' in lenient)) {
+                                await opts.onStage?.('tool', `binding:lenient_fallback:${sourceBindingErrorCode(bound.error)}`)
+                                bound = { input: lenient.input, count: lenient.count, usedSources: [] }
+                            }
+                        }
                         if ('error' in bound) {
                             validationFailures++
                             await opts.onStage?.('tool', `invalid:source_binding:${sourceBindingErrorCode(bound.error)}`)
