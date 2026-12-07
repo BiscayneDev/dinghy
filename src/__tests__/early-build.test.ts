@@ -6,8 +6,8 @@ vi.mock('@/lib/data-portability/erasure-state', () => ({ assertAccountActive: vi
 afterEach(() => vi.unstubAllGlobals())
 
 const ctx = { userId: 'fictional', telegramId: 0, telegramChatId: 0, name: 'Alex', timezone: 'UTC', tokens: {} }
-const u = (content: string) => ({ role: 'user', content })
-const a = (content: string) => ({ role: 'assistant', content })
+const u = (content: string) => ({ role: 'user' as const, content })
+const a = (content: string) => ({ role: 'assistant' as const, content })
 
 // The real shape of the flights thread: the first ask built a file, every retry lost the contract.
 const thread = [
