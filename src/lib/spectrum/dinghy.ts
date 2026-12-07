@@ -1192,6 +1192,7 @@ export async function chatWithTools(
         contract &&
         !mapArtifact &&
         !deliverableCompleted &&
+        !pageAttempted && // a file call already executed (even if its result is unknown): never risk a duplicate
         fileTool &&
         !(tainted && privateRouteEnforced()) &&
         (opts.deadlineAt === undefined || opts.deadlineAt - Date.now() >= LAST_RESORT_MIN_MS)
