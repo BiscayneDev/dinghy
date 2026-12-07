@@ -403,5 +403,13 @@ describe('webhook scoping', () => {
         })
         expect(s.sent.at(-1)?.text).toBe('Rejected, saved craft rule for builder, and started a revised V2 run.')
     })
+
+    it('a sentence starting with "no" is not swallowed when nothing is waiting', async () => {
+        const s = setup()
+        await pairA(s)
+        const before = s.sent.length
+        expect(await handleDockInbound(s.deps, 'chatA', 'No just add it to the file so I can see it all')).toBe(false)
+        expect(s.sent.length).toBe(before)
+    })
 })
 

@@ -1204,8 +1204,42 @@ export async function chatWithTools(
     }
     reportUsage(opts.onUsage, res, data, opts.model, Date.now() - tFinal)
     await logGatewayCall(buildCallRow(synthCtx, 'ok', tFinal, res, data))
+    let synthText = data.choices?.[0]?.message?.content ?? null
+    // An empty final answer (seen in prod with ~2 minutes of budget left) is not a
+    // time problem. Ask once more, plainly, before giving up.
+    if (!synthText?.trim() && (opts.deadlineAt === undefined || opts.deadlineAt - Date.now() >= 15_000)) {
+        await opts.onStage?.('tool', 'repair:empty_synthesis')
+        const tRetry = Date.now()
+        const retry = await withinTurn(opts.deadlineAt, (signal) =>
+            fetch(`${opts.gatewayUrl}/v1/chat/completions`, {
+                signal,
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${opts.apiKey}`,
+                    ...hintHeaders(opts.taskClass && classForIteration(opts.taskClass, 2), false),
+                },
+                body: JSON.stringify({
+                    ...modelFields(opts.model, routingNow()),
+                    messages: [...messages, { role: 'system', content: EMPTY_REPLY_NOTE }],
+                    tools: defsNow(),
+                    tool_choice: 'none',
+                    stream: false,
+                    max_tokens: 2500,
+                }),
+            })
+        ).catch(() => null)
+        if (retry?.ok) {
+            const rdata = (await readJsonLogged(opts.deadlineAt, retry, synthCtx, tRetry).catch(() => null)) as typeof data | null
+            if (rdata) {
+                reportUsage(opts.onUsage, retry, rdata, opts.model, Date.now() - tRetry)
+                await logGatewayCall(buildCallRow(synthCtx, 'ok', tRetry, retry, rdata))
+                synthText = rdata.choices?.[0]?.message?.content ?? null
+            }
+        }
+    }
     return finish({
-        reply: (!independentTool ? placesMismatch : null) ?? data.choices?.[0]?.message?.content ?? '(no response)',
+        reply: (!independentTool ? placesMismatch : null) ?? (synthText?.trim() ? synthText : '') ?? '(no response)',
         toolCalls: toolCallCount,
         iterations: MAX_TOOL_ITERATIONS + 1,
         tainted,
