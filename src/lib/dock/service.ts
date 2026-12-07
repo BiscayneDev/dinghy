@@ -212,6 +212,10 @@ export async function handleDockInbound(deps: DockDeps, chatGuid: string, text: 
     // Dinghy's own yes/no confirmations (money actions it asked for itself) keep today's handling.
     if (deps.hasOwnPending && (await deps.hasOwnPending(chatGuid))) return false
 
+    // Nothing is waiting on a yes/no: a sentence that merely starts with "no" or "ok" is an
+    // ordinary message for Dinghy, not a Dock reply to swallow. A bare yes/no keeps its answer.
+    if ((intent.label !== null || intent.feedback) && !link.pending_chief_name && (await deps.store.listApprovals(chatGuid)).length === 0) return false
+
     await handleReply(deps, link, chatGuid, intent)
     return true
 }
