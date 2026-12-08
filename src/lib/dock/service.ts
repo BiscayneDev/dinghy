@@ -51,6 +51,8 @@ function errorLine(kind: string): string {
             return 'Dock no longer accepts this link. Text "unlink dock" and pair again.'
         case 'conflict':
             return 'That was already decided in Dock.'
+        case 'critic_blocked':
+            return 'Dock blocked that one: the cross-model review still has open blockers. Open it in Dock if you mean to override.'
         case 'expired':
             return 'That approval expired, so I did not send it.'
         case 'changed':
@@ -367,6 +369,9 @@ async function decideApproval(
     } else if (res.kind === 'changed') {
         await deps.store.transitionApproval(approvalId, ['decision_queued'], { status: 'pending' })
         await deps.store.setShownHash(approvalId, null)
+    } else if (res.kind === 'critic_blocked') {
+        // Not a resolution: keep it pending so the owner can still approve (with override) in Dock.
+        await deps.store.transitionApproval(approvalId, ['decision_queued'], { status: 'pending' })
     } else {
         await deps.store.transitionApproval(approvalId, ['decision_queued'], { status: 'closed', resolved: true })
     }
@@ -592,7 +597,8 @@ async function sendQueued(deps: DockDeps, row: DockQueueRow, now: number): Promi
         return true
     }
     if (res.kind === 'unreachable') return retryLater(deps, row, now, 'unreachable')
-    await deps.store.transitionApproval(approvalId, ['decision_queued'], { status: res.kind === 'changed' ? 'pending' : 'closed', resolved: true })
+    const remainPending = res.kind === 'changed' || res.kind === 'critic_blocked'
+    await deps.store.transitionApproval(approvalId, ['decision_queued'], { status: remainPending ? 'pending' : 'closed', resolved: !remainPending })
     await failQueued(deps, row, 'failed', res.kind)
     await deps.send(row.chat_guid, errorLine(res.kind))
     return false
