@@ -447,6 +447,33 @@ document.querySelectorAll('.calc').forEach(card=>{
 })()</script>`
 }
 
+/** First readable prose line of the body (or, failing that, its section names), so a
+ * page without a subtitle still has a description that differs from other pages in
+ * link previews. Plain text only; timed rows and table rows never count as prose. */
+export function bodyDescription(body: string | undefined): string | null {
+    const heads: string[] = []
+    let inBlock = false
+    const clean = (t: string) => t
+        .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+        .replace(/<[^>]*>/g, ' ')
+        .replace(/[*_`~]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+    const clip = (t: string) => t.length <= 155 ? t : (t.slice(0, 155).replace(/\s+\S*$/, '') || t.slice(0, 155)) + '…'
+    for (const raw of (body ?? '').split(/\r?\n/)) {
+        const trimmed = raw.trim()
+        if (trimmed.startsWith(':::')) { inBlock = trimmed.length > 3 && !inBlock; continue }
+        if (inBlock) continue
+        const h = /^#{2,3}\s+(.+)$/.exec(trimmed)
+        if (h) { const t = clean(h[1]); if (t && heads.length < 4) heads.push(t); continue }
+        if (!trimmed || trimmed.startsWith('#') || trimmed.startsWith('|') || /^[-*_=\s]{3,}$/.test(trimmed)) continue
+        const line = clean(trimmed.replace(/^(?:[-*+]\s+|\d+[.)]\s+|>\s*)/, ''))
+        if (line.length < 30 || /^\d{1,2}(:\d{2})?\s*(am|pm)\b/i.test(line) || !/[\p{L}]{3}/u.test(line)) continue
+        return clip(line)
+    }
+    return heads.length ? clip(heads.join(' · ')) : null
+}
+
 export function renderHtml(doc: DinghyDoc, opts: HtmlOptions = {}): string {
     const body: string[] = []
     const segs = splitBlocks(doc.body)
@@ -497,7 +524,7 @@ export function renderHtml(doc: DinghyDoc, opts: HtmlOptions = {}): string {
         } else body.push(safe.parser([t]))
       }
     }
-    const desc = opts.description ?? doc.subtitle ?? 'Made by Dinghy.'
+    const desc = opts.description ?? doc.subtitle ?? bodyDescription(doc.body) ?? 'Made by Dinghy.'
     const og = opts.ogImage
         ? `<meta property="og:image" content="${esc(opts.ogImage)}"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta name="twitter:card" content="summary_large_image">`
         : ''

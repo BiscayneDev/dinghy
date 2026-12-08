@@ -172,8 +172,22 @@ async function host(input: DinghyDoc, format: FileFormat, userId: string, replyL
     }
     let enriched=false
     const enrichImagery = async () => {
-        if(enriched||!photosOk||signal?.aborted)return
+        if(enriched||signal?.aborted)return
         enriched=true
+        if(!photosOk){
+            // Private turn: no remote photo lookup, but a locally rendered card
+            // hosted on the same page still gives the link its own preview image.
+            const og=await optionalWithin(renderSurfacePreview(input,'og',[],true),1500,{bytes:null,route:'static_link' as const})
+            if(signal?.aborted||!og.bytes)return
+            try{
+                const image=new URL('og.png',hosted.url).href
+                const next:SiteFile[]=[{path:'index.html',bytes:Buffer.from(renderHtml(input,{imageryState:'fallback',...opts,ogImage:image})),contentType:'text/html; charset=utf-8'},...files.filter(f=>f.path!=='index.html'),{path:'og.png',bytes:og.bytes,contentType:'image/png'}]
+                await updateSite(hosted.slug,next,{title:input.title,userId,baseVersionId:hosted.versionId})
+                const checked=await optionalWithin(verifyShareMetadata(hosted,image,input.title,null),2700,false)
+                previews.og={route:og.route};imagery.share='ready';imagery.metadata=checked?'verified':'unverified'
+            }catch{imagery.reason='enrichment_failed'}
+            return
+        }
         const found=await optionalWithin(attachPhotos(input.body,{allowed:true}),12000,{body:input.body,photos:[] as Photo[]})
         if(signal?.aborted)return
         const doc={...input,body:found.body}

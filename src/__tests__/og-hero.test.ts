@@ -68,13 +68,18 @@ describe('create_file og phase 2', () => {
 
   it('unclean turns get no og.png; clean plain pages use their content image', async () => {
     await run('weather', false)
+    // Private turns: no video and no remote photos at publish time. After delivery
+    // they may add a locally rendered og.png so the link has its own preview.
+    for (const c of updateSite.mock.calls) {
+      expect((c[1] as unknown as {bytes:Buffer}[])[0].bytes.toString()).not.toContain('property="og:video"')
+    }
+    updateSite.mockClear()
     await run('weather')
-    expect(updateSite).not.toHaveBeenCalled()
     for (const c of publishSite.mock.calls) {
       expect((c[0] as { path: string }[]).map((f) => f.path)).not.toContain('og.png')
       expect((c[0] as unknown as {bytes:Buffer}[])[0].bytes.toString()).not.toContain('property="og:video"')
     }
-    publishSite.mockClear()
+    publishSite.mockClear();updateSite.mockClear()
     const set=fileToolsFor();await set.tools[0].execute({title:'Notes',format:'pdf',body:'## Decisions\nplain'},ctx(true));await set.files()[0].enrichImagery?.()
     expect(updateSite).toHaveBeenCalledTimes(1)
     expect((publishSite.mock.calls[0][0] as { path: string }[]).map(f => f.path)).not.toContain('og.png')
