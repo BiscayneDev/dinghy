@@ -87,8 +87,14 @@ export function memStore(clock: { t: number }) {
                 ...a,
                 status: to.status,
                 decision: to.decision !== undefined ? to.decision : a.decision,
-            })
+                ...(to.resolved ? { resolved_at: new Date().toISOString() } : {}),
+            } as DockApprovalRow)
             return true
+        },
+        async countClosedSince(c, sinceIso) {
+            return [...approvals.values()].filter(
+                (a) => a.chat_guid === c && a.status === 'closed' && ((a as { resolved_at?: string }).resolved_at ?? '') >= sinceIso
+            ).length
         },
         async enqueue(row) {
             seq++
