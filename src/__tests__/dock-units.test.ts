@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { signDockPayload, verifyDockSignature, DOCK_REPLAY_WINDOW_SECONDS } from '@/lib/dock/hmac'
 import { matchChiefMention, parsePairCommand, parseReply } from '@/lib/dock/parse'
 import { dueQueueHeads, planReply, queueBackoffMs, replayCheck, type ApprovalView } from '@/lib/dock/logic'
-import { mapStatus } from '@/lib/dock/client'
+import { dockRequest, mapStatus } from '@/lib/dock/client'
 
 const SECRET = 'whsec_test_0123456789abcdef'
 const NOW = 1_800_000_000
@@ -175,5 +175,17 @@ describe('Dock status mapping', () => {
         expect(mapStatus(422)).toBe('changed')
         expect(mapStatus(503)).toBe('unreachable')
         expect(mapStatus(400)).toBe('rejected')
+    })
+
+    it('separates a critic-gate block from a plain 409', async () => {
+        const at = (status: number, body: unknown): typeof fetch =>
+            (async () =>
+                new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })) as unknown as typeof fetch
+
+        const blocked = await dockRequest('https://dock.test', '/api/connector/approvals/x/decision', {}, 't', at(409, { error: 'unresolved_critic_p0', p0: ['a'] }))
+        expect(blocked).toMatchObject({ ok: false, kind: 'critic_blocked', status: 409, code: 'unresolved_critic_p0' })
+
+        const decided = await dockRequest('https://dock.test', '/api/connector/approvals/x/decision', {}, 't', at(409, { error: 'already_decided' }))
+        expect(decided).toMatchObject({ ok: false, kind: 'conflict', status: 409, code: 'already_decided' })
     })
 })
