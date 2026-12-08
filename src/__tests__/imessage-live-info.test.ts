@@ -124,8 +124,8 @@ describe('live info wiring', () => {
     expect(guestCapabilities()).toMatchObject({ google: false, wallet: false, files: false, live: true, search: false })
     vi.stubEnv('TAVILY_API_KEY', 'k')
     expect(liveInfoTools().map((t) => t.name)).toEqual(['weather', 'web_fetch', 'web_search', 'x_read_post', 'x_profile', 'x_recent_posts'])
-    // A bound user with nothing connected still gets live info, computer tools, and no account tools.
-    expect(toolsFor(ctx).map((t) => t.name)).toEqual(['weather', 'web_fetch', 'web_search', 'x_read_post', 'x_profile', 'x_recent_posts', 'google_connect', 'computer_run', 'computer_browse', 'computer_status', 'computer_stop', 'computer_overage', 'browser_connect', 'browser_sessions', 'browser_disconnect', 'workflow_save', 'workflow_update', 'workflow_list', 'workflow_delete', 'workflow_run'])
+    // A bound user with nothing connected still gets live info, first-party connect helpers, computer tools, and no account tools.
+    expect(toolsFor(ctx).map((t) => t.name)).toEqual(['weather', 'web_fetch', 'web_search', 'x_read_post', 'x_profile', 'x_recent_posts', 'google_connect', 'connect_integration', 'connection_status', 'computer_run', 'computer_browse', 'computer_status', 'computer_stop', 'computer_overage', 'browser_connect', 'browser_sessions', 'browser_disconnect', 'workflow_save', 'workflow_update', 'workflow_list', 'workflow_delete', 'workflow_run'])
   })
 
   it('prompt names the tools that are actually offered', () => {

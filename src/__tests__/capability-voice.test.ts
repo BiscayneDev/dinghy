@@ -12,7 +12,7 @@ describe('capability voice', () => {
 
   it('routes Google to the connect link, not browser_connect', () => {
     expect(full).toContain('call google_connect')
-    expect(full).toContain('never goes through browser_connect')
+    expect(full).toMatch(/never go(?:es)? through browser_connect/i)
   })
 
   it('proposes connect for a named kind of account by asking which site', () => {
