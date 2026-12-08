@@ -346,6 +346,8 @@ export interface HtmlOptions {
     /** Direct downloadable MP4, never an embed/player page. Image remains fallback. */
     ogVideo?: { url: string; type: 'video/mp4'; width: number; height: number }
     description?: string
+    /** Private turn: share metadata carries no page content beyond the title. */
+    neutralMeta?: boolean
     /** Internal: the band hero already carries this block's identity, so its card renders compact. */
     kindHeroConsumed?: boolean
     imageryState?: 'ready' | 'fallback'
@@ -524,7 +526,7 @@ export function renderHtml(doc: DinghyDoc, opts: HtmlOptions = {}): string {
         } else body.push(safe.parser([t]))
       }
     }
-    const desc = opts.description ?? doc.subtitle ?? bodyDescription(doc.body) ?? 'Made by Dinghy.'
+    const desc = opts.neutralMeta ? 'Made by Dinghy.' : (opts.description ?? doc.subtitle ?? bodyDescription(doc.body) ?? 'Made by Dinghy.')
     const og = opts.ogImage
         ? `<meta property="og:image" content="${esc(opts.ogImage)}"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta name="twitter:card" content="summary_large_image">`
         : ''

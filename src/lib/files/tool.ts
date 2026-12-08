@@ -1,3 +1,4 @@
+import { CARD_BG_JPEG } from '@/lib/brand/card-art'
 import { LINK_VIDEO } from '@/lib/brand/link-video'
 import { generatedPage, validatePage } from '@/lib/pages/runtime'
 import { optionalWithin, verifyShareMetadata, type ImageryState } from './imagery'
@@ -154,7 +155,7 @@ async function host(input: DinghyDoc, format: FileFormat, userId: string, replyL
     // Clean turns can use the existing deterministic branded fallback. Private
     // turns carry no title/subtitle in a remote image URL.
     const fallbackImage = photosOk ? fileCardUrl(input, format === 'pdf' ? 'pdf' : 'page') : null
-    const opts = {...(photosOk ? {ogVideo:LINK_VIDEO} : {}), ...(replyLine ? {replyLine} : {}), ...(pdf ? {download:{href:pdf.filename,label:'download pdf'}} : {})}
+    const opts = {...(photosOk ? {ogVideo:LINK_VIDEO} : {neutralMeta:true}), ...(replyLine ? {replyLine} : {}), ...(pdf ? {download:{href:pdf.filename,label:'download pdf'}} : {})}
     const html = renderHtml(input, {imageryState:'fallback',...opts,...(fallbackImage ? {ogImage:fallbackImage} : {})})
     const files: SiteFile[] = [{path:'index.html',bytes:Buffer.from(html),contentType:'text/html; charset=utf-8'}]
     if(pdf) files.push({path:pdf.filename,bytes:pdf.bytes,contentType:pdf.mimeType})
@@ -175,16 +176,17 @@ async function host(input: DinghyDoc, format: FileFormat, userId: string, replyL
         if(enriched||signal?.aborted)return
         enriched=true
         if(!photosOk){
-            // Private turn: no remote photo lookup, but a locally rendered card
-            // hosted on the same page still gives the link its own preview image.
-            const og=await optionalWithin(renderSurfacePreview(input,'og',[],true),1500,{bytes:null,route:'static_link' as const})
-            if(signal?.aborted||!og.bytes)return
+            // Private turn: no remote photo lookup and no page content in the image.
+            // The link gets neutral bundled brand art (no title, no summary), since a
+            // messaging app may cache or display the image.
             try{
-                const image=new URL('og.png',hosted.url).href
-                const next:SiteFile[]=[{path:'index.html',bytes:Buffer.from(renderHtml(input,{imageryState:'fallback',...opts,ogImage:image})),contentType:'text/html; charset=utf-8'},...files.filter(f=>f.path!=='index.html'),{path:'og.png',bytes:og.bytes,contentType:'image/png'}]
+                const art=Buffer.from(CARD_BG_JPEG.replace(/^data:image\/jpeg;base64,/,''),'base64')
+                if(signal?.aborted||!art.length)return
+                const image=new URL('og.jpg',hosted.url).href
+                const next:SiteFile[]=[{path:'index.html',bytes:Buffer.from(renderHtml(input,{imageryState:'fallback',...opts,ogImage:image})),contentType:'text/html; charset=utf-8'},...files.filter(f=>f.path!=='index.html'),{path:'og.jpg',bytes:art,contentType:'image/jpeg'}]
                 await updateSite(hosted.slug,next,{title:input.title,userId,baseVersionId:hosted.versionId})
                 const checked=await optionalWithin(verifyShareMetadata(hosted,image,input.title,null),2700,false)
-                previews.og={route:og.route};imagery.share='ready';imagery.metadata=checked?'verified':'unverified'
+                previews.og={route:'static_link',reason:'privacy_gate'};imagery.share='ready';imagery.metadata=checked?'verified':'unverified'
             }catch{imagery.reason='enrichment_failed'}
             return
         }

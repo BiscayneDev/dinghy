@@ -69,9 +69,9 @@ describe('create_file og phase 2', () => {
   it('unclean turns get no og.png; clean plain pages use their content image', async () => {
     await run('weather', false)
     // Private turns: no video and no remote photos at publish time. After delivery
-    // they may add a locally rendered og.png so the link has its own preview.
+    // they may add neutral bundled art (og.jpg) so the link has its own preview.
     for (const c of updateSite.mock.calls) {
-      expect((c[1] as unknown as {bytes:Buffer}[])[0].bytes.toString()).not.toContain('property="og:video"')
+      expect((c as unknown as [string,{bytes:Buffer}[]])[1][0].bytes.toString()).not.toContain('property="og:video"')
     }
     updateSite.mockClear()
     await run('weather')
