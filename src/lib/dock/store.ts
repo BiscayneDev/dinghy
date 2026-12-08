@@ -71,6 +71,8 @@ export interface DockStore {
     setShownHash(id: string, hash: string | null): Promise<void>
     /** Moves an approval from one of `from` to `to` only if its status is still in `from`. Returns false otherwise. */
     transitionApproval(id: string, from: string[], to: { status: string; decision?: string | null; resolved?: boolean }): Promise<boolean>
+    /** Approvals in this chat closed from Dock at or after `sinceIso` (used to collapse bursts). */
+    countClosedSince(chatGuid: string, sinceIso: string): Promise<number>
 
     enqueue(row: { chat_guid: string; kind: 'run' | 'approval_decision'; payload: Record<string, unknown>; expires_at: string }): Promise<void>
     listQueued(limit: number): Promise<DockQueueRow[]>
@@ -185,6 +187,16 @@ export function supabaseDockStore(): DockStore {
             const { data, error } = await db().from('dock_approvals').update(patch).eq('id', id).in('status', from).select('id')
             if (error) throw new Error(`dock approval transition failed: ${error.message}`)
             return (data ?? []).length === 1
+        },
+        async countClosedSince(chatGuid, sinceIso) {
+            const { count, error } = await db()
+                .from('dock_approvals')
+                .select('id', { count: 'exact', head: true })
+                .eq('chat_guid', chatGuid)
+                .eq('status', 'closed')
+                .gte('resolved_at', sinceIso)
+            if (error) throw new Error(`dock approval count failed: ${error.message}`)
+            return count ?? 0
         },
         async enqueue(row) {
             const { error } = await db().from('dock_outbound').insert(row)

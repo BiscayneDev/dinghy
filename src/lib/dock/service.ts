@@ -400,6 +400,9 @@ function approvalCard(chief: string, a: DockApprovalRow, again = false): string 
 
 // ---------------------------------------------------------------- Dock -> Dinghy events
 
+/** Closures inside this window after the first are not re-announced. */
+const CLOSE_NOTICE_WINDOW_MS = 120_000
+
 export interface DockEvent {
     event_id: string
     type: string
@@ -457,8 +460,17 @@ export async function applyDockEvent(deps: DockDeps, event: DockEvent): Promise<
         case 'approval.closed': {
             const id = str(d.approval_id, 80)
             if (!id) return 'ignored'
+            const before = await deps.store.getApproval(id)
             const moved = await deps.store.transitionApproval(id, ['pending', 'decision_queued'], { status: 'closed', resolved: true })
-            if (moved) await deps.send(chat, 'An approval was closed in Dock.')
+            if (!moved) return 'applied'
+            // One closure in a burst is news; the rest are noise. Say which one, and what is still waiting.
+            const since = new Date(Date.now() - CLOSE_NOTICE_WINDOW_MS).toISOString()
+            const recent = await deps.store.countClosedSince(chat, since)
+            if (recent > 1) return 'applied'
+            const remaining = (await deps.store.listApprovals(chat)).length
+            const what = before?.action ? `: ${before.action.length > 90 ? `${before.action.slice(0, 89)}…` : before.action}` : ''
+            const tail = remaining > 0 ? ` ${remaining} still waiting.` : ''
+            await deps.send(chat, `Closed in Dock${what}.${tail}`)
             return 'applied'
         }
         case 'run.update': {

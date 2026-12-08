@@ -413,3 +413,31 @@ describe('webhook scoping', () => {
     })
 })
 
+
+describe('approval closed notices', () => {
+    function closeEvent(linkRef: string, id: string) {
+        return { event_id: 'close_' + id, type: 'approval.closed', link_ref: linkRef, workspace_id: 'ws1', data: { approval_id: id } }
+    }
+
+    it('names the closed approval and what is still waiting', async () => {
+        const s = setup()
+        const link = await pairA(s)
+        await applyDockEvent(s.deps, approvalEvent(s, link.link_ref, { id: 'ap1' }))
+        await applyDockEvent(s.deps, approvalEvent(s, link.link_ref, { id: 'ap2' }))
+        const before = s.sent.length
+        await applyDockEvent(s.deps, closeEvent(link.link_ref, 'ap1'))
+        expect(s.sent.length).toBe(before + 1)
+        expect(s.sent.at(-1)?.text).toBe('Closed in Dock: Refund a customer. 1 still waiting.')
+    })
+
+    it('collapses a burst of closures into one message', async () => {
+        const s = setup()
+        const link = await pairA(s)
+        for (const id of ['a1', 'a2', 'a3', 'a4', 'a5', 'a6']) await applyDockEvent(s.deps, approvalEvent(s, link.link_ref, { id }))
+        const before = s.sent.length
+        for (const id of ['a1', 'a2', 'a3', 'a4', 'a5', 'a6']) await applyDockEvent(s.deps, closeEvent(link.link_ref, id))
+        const notices = s.sent.slice(before).filter((m) => m.text.startsWith('Closed in Dock'))
+        expect(notices).toHaveLength(1)
+        expect(s.sent.slice(before).some((m) => m.text === 'An approval was closed in Dock.')).toBe(false)
+    })
+})
