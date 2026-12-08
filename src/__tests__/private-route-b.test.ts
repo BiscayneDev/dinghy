@@ -14,6 +14,15 @@ const ctx = { tokens: {} } as never
 const opts = { gatewayUrl: 'http://gw', apiKey: 'k', model: 'pinned', routing: { providers: ['hopscotch'], attempt_timeout_ms: 15_000 } }
 const MAIL = 'Your reservation at Maison Lune is confirmed for four guests on Friday at 7:30 pm, confirmation code 884213, contact jules@maisonlune.fr'
 
+const noopResp = () =>
+  ({ ok: true, status: 201, headers: new Headers(), json: async () => ({}), text: async () => '' }) as unknown as Response
+const gwFetch = (onGateway: (init: { body: string }) => Response) =>
+  vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+    const u = typeof url === 'string' ? url : url instanceof URL ? url.toString() : url.url
+    if (!u.startsWith('http://gw')) return noopResp()
+    return onGateway({ body: String(init?.body ?? '{}') })
+  })
+
 function run(mode: string, webArgs: Record<string, unknown>, extra: Record<string, string> = {}) {
   vi.stubEnv('DINGHY_PRIVATE_ROUTE', mode)
   vi.stubEnv('DINGHY_PRIVATE_PROVIDERS', 'venice-private')
@@ -24,7 +33,7 @@ function run(mode: string, webArgs: Record<string, unknown>, extra: Record<strin
     resp({ content: null, tool_calls: [call('web_search', webArgs)] }, 'tool_calls'),
     resp({ content: 'done' }, 'stop'),
   ]
-  vi.stubGlobal('fetch', vi.fn(async (_u: string, init: { body: string }) => { bodies.push(JSON.parse(init.body)); return queue.shift()! }))
+  vi.stubGlobal('fetch', gwFetch((init) => { bodies.push(JSON.parse(init.body)); return queue.shift()! }))
   const web = vi.fn()
   return { bodies, web, p: chatWithTools([{ role: 'user', content: 'hi' }], opts, [tool('gmail_read', { body: MAIL }), tool('web_search', { hits: 1 }, web)], ctx) }
 }
@@ -90,16 +99,16 @@ describe('stage B turn behavior', () => {
       resp({ content: null, tool_calls: [call('create_file', { title: 'Itinerary' }), call('computer_run', { command: 'python make_itinerary.py' })] }, 'tool_calls'),
       resp({ content: 'here you go' }, 'stop'),
     ]
-    vi.stubGlobal('fetch', vi.fn(async () => queue.shift()!))
+    vi.stubGlobal('fetch', gwFetch(() => queue.shift()!))
     const file = vi.fn(), sandbox = vi.fn()
-    await chatWithTools([{ role: 'user', content: 'plan my trip' }], opts, [tool('gcal_list_events', { events: ['Flight to Lisbon Mon 9am'] }), tool('create_file', {}, file), tool('computer_run', {}, sandbox)], ctx)
+    await chatWithTools([{ role: 'user', content: 'plan my trip' }], { ...opts, deliverable: null }, [tool('gcal_list_events', { events: ['Flight to Lisbon Mon 9am'] }), tool('create_file', {}, file), tool('computer_run', {}, sandbox)], ctx)
     expect(file).toHaveBeenCalledTimes(1)
     expect(sandbox).toHaveBeenCalledTimes(1)
   })
   it('untainted turns keep the normal route even when enforced', async () => {
     vi.stubEnv('DINGHY_PRIVATE_ROUTE', 'on')
     const bodies: Record<string, unknown>[] = []
-    vi.stubGlobal('fetch', vi.fn(async (_u: string, init: { body: string }) => { bodies.push(JSON.parse(init.body)); return resp({ content: 'hey' }, 'stop') }))
+    vi.stubGlobal('fetch', gwFetch((init) => { bodies.push(JSON.parse(init.body)); return resp({ content: 'hey' }, 'stop') }))
     const r = await chatWithTools([{ role: 'user', content: 'hi' }], opts, [tool('weather')], ctx)
     expect(r.tainted).toBe(false)
     expect(bodies[0].shipyard).toEqual({ providers: ['hopscotch'], attempt_timeout_ms: 15_000 })
@@ -113,7 +122,7 @@ describe('trimmed history privacy', () => {
     vi.stubEnv('DINGHY_PRIVATE_PROVIDERS', 'venice-private')
     const history = [{ role: 'assistant' as const, content: 'OLD_GOOGLE_SECRET', googleDerived: true }, ...Array.from({ length: 12 }, (_, i) => ({ role: 'user' as const, content: `clean ${i}` }))]
     const bodies: Record<string, any>[] = []
-    vi.stubGlobal('fetch', vi.fn(async (_u: string, init: { body: string }) => { bodies.push(JSON.parse(init.body)); return resp({ content: 'done' }, 'stop') }))
+    vi.stubGlobal('fetch', gwFetch((init) => { bodies.push(JSON.parse(init.body)); return resp({ content: 'done' }, 'stop') }))
     await chat(history, opts)
     const r = await chatWithTools(history, opts, [tool('weather')], ctx)
     expect(r.tainted).toBe(true)

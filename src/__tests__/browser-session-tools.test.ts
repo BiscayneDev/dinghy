@@ -16,11 +16,17 @@ beforeEach(() => { mint.mockReset(); list.mockReset(); revoke.mockReset() })
 
 describe('browser tools', () => {
   it('connect returns the link and a no-passwords instruction', async () => {
-    mint.mockResolvedValue({ ok: true, url: 'https://x/connect/browser?t=abc', site: 'github.com', minutes: 15 })
-    const r = await browserConnect.execute({ site: 'github.com' }, ctx)
+    mint.mockResolvedValue({ ok: true, url: 'https://x/connect/browser?t=abc', site: 'linear.app', minutes: 15 })
+    const r = await browserConnect.execute({ site: 'linear.app' }, ctx)
     expect(r.success).toBe(true)
     expect(JSON.stringify(r.data)).toMatch(/Never ask them to text a password/)
-    expect(mint).toHaveBeenCalledWith('u1', 'chat1', 'github.com')
+    expect(mint).toHaveBeenCalledWith('u1', 'chat1', 'linear.app')
+  })
+  it('routes first-party sites to connect_integration instead of browser_connect', async () => {
+    const r = await browserConnect.execute({ site: 'github.com' }, ctx)
+    expect(r.success).toBe(false)
+    expect(r.error).toMatch(/connect_integration/)
+    expect(mint).not.toHaveBeenCalled()
   })
   it('connect surfaces a refusal', async () => {
     mint.mockResolvedValue({ ok: false, error: "I don't hold logins for banks" })
