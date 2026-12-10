@@ -42,6 +42,7 @@ const SPECS: Record<string, Spec> = {
     github: { name: 'GitHub', can: () => ['Read repos, issues and pull requests', 'Read notifications'], cannot: 'Cannot push code or merge.', revokes: false, manage: 'https://github.com/settings/applications' },
     paybox: { name: 'PayBox', can: () => ['See wallet balances'], cannot: 'Cannot move money without your passkey approval.', revokes: false, manage: null },
     oura: { name: 'Oura', can: () => ['Read sleep, readiness and activity'], cannot: 'Cannot change anything.', revokes: false, manage: 'https://cloud.ouraring.com/account' },
+    vercel: { name: 'Vercel', can: () => ['Read projects and deployment status'], cannot: 'Cannot deploy, change or delete anything.', revokes: false, manage: 'https://vercel.com/account/tokens' },
     whoop: { name: 'WHOOP', can: () => ['Read recovery, sleep and strain'], cannot: 'Cannot change anything.', revokes: false, manage: null },
 }
 

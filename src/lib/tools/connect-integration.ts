@@ -5,8 +5,9 @@ import { buildDockChatConnectLink } from '@/lib/dock/chat-connect'
 import { loadLinkedDockForChat } from '@/lib/dock/tool'
 import { listCapabilities } from '@/lib/capabilities/store'
 import { createServerClient } from '@/lib/supabase/server'
+import { mintVercelLink } from '@/lib/integrations/vercel'
 
-export type FirstPartyService = 'dock' | 'google' | 'github' | 'paybox' | 'oura' | 'whoop'
+export type FirstPartyService = 'dock' | 'google' | 'github' | 'paybox' | 'oura' | 'whoop' | 'vercel'
 
 export function normalizeFirstPartyService(raw: unknown): FirstPartyService | null {
     if (typeof raw !== 'string') return null
@@ -29,6 +30,9 @@ export function normalizeFirstPartyService(raw: unknown): FirstPartyService | nu
     }
     if (s === 'whoop' || s.includes('whoop.com')) {
         return 'whoop'
+    }
+    if (s === 'vercel' || s === 'vercel.com' || s.includes('vercel token')) {
+        return 'vercel'
     }
     return null
 }
@@ -58,6 +62,7 @@ export function detectFirstPartyBrowserTarget(rawSite: string): FirstPartyServic
     if (cleaned === 'google' || cleaned === 'google.com' || cleaned === 'gmail' || cleaned === 'mail.google.com' || cleaned === 'calendar.google.com') {
         return 'google'
     }
+    if (cleaned === 'vercel.com' || cleaned === 'vercel') return 'vercel'
     if (cleaned === 'paybox' || cleaned === 'paybox.sh' || cleaned.endsWith('.paybox.sh')) return 'paybox'
     if (cleaned === 'oura' || cleaned === 'ouraring.com' || cleaned.endsWith('.ouraring.com')) return 'oura'
     if (cleaned === 'whoop' || cleaned === 'whoop.com' || cleaned.endsWith('.whoop.com')) return 'whoop'
@@ -67,14 +72,14 @@ export function detectFirstPartyBrowserTarget(rawSite: string): FirstPartyServic
 export const connectIntegration: Tool = {
     name: 'connect_integration',
     description:
-        'Send the user a one-tap connect link for any first-party Dinghy integration: Dock (their multi-agent founder workspace at dock-harness.vercel.app — NEVER ask for a workspace URL and NEVER use dock.us), Google (Gmail + Calendar), GitHub, PayBox (crypto wallet), Oura, or WHOOP. The link goes out as its own rich-preview bubble right after your reply, so do not paste the URL.',
+        'Send the user a one-tap connect link for any first-party Dinghy integration: Dock (their multi-agent founder workspace at dock-harness.vercel.app — NEVER ask for a workspace URL and NEVER use dock.us), Google (Gmail + Calendar), GitHub, PayBox (crypto wallet), Oura, WHOOP, or Vercel (read-only projects and deploys; the link opens a page to paste a Vercel token). The link goes out as its own rich-preview bubble right after your reply, so do not paste the URL.',
     inputSchema: {
         type: 'object',
         properties: {
             service: {
                 type: 'string',
-                enum: ['dock', 'google', 'github', 'paybox', 'oura', 'whoop'],
-                description: 'Which integration to connect: dock, google, github, paybox, oura, or whoop.',
+                enum: ['dock', 'google', 'github', 'paybox', 'oura', 'whoop', 'vercel'],
+                description: 'Which integration to connect: dock, google, github, paybox, oura, whoop, or vercel.',
             },
         },
         required: ['service'],
@@ -87,7 +92,7 @@ export const connectIntegration: Tool = {
         if (!service) {
             return {
                 success: false,
-                error: 'Unknown integration. Supported services: dock, google, github, paybox, oura, whoop.',
+                error: 'Unknown integration. Supported services: dock, google, github, paybox, oura, whoop, vercel.',
             }
         }
 
@@ -109,6 +114,18 @@ export const connectIntegration: Tool = {
                         instruction: existing
                             ? `Dock is already paired (Chief of Staff: ${existing.chief_name}), and a fresh one-tap reconnect link will arrive right after your reply in case they want to switch or refresh it. Say so in one short line. Do not include the URL.`
                             : 'The one-tap Dock connect link arrives as its own message right after your reply. Tell them in one short line to tap it and click "Connect to Dinghy" in Dock — no workspace URL or manual pairing code needed. Do not include the URL.',
+                    },
+                }
+            }
+
+            if (service === 'vercel') {
+                queueLooseConnectLink(ctx.chatGuid, mintVercelLink(ctx.userId, ctx.chatGuid))
+                return {
+                    success: true,
+                    data: {
+                        service: 'vercel',
+                        status: 'link_sent_after_your_reply',
+                        instruction: 'The Vercel connect link arrives as its own message right after your reply. Say so in one short line: they open it, paste a Vercel access token (Account Settings, Tokens), and Dinghy can then read their projects and deployments, read-only. Never ask them to send the token in chat. Do not include the URL.',
                     },
                 }
             }
@@ -141,7 +158,7 @@ export const connectIntegration: Tool = {
 export const connectionStatusTool: Tool = {
     name: 'connection_status',
     description:
-        'Check live connection status for Dock (Chief of Staff multi-agent workspace), Google (Gmail + Calendar), GitHub, PayBox wallet, Oura, WHOOP, and saved browser logins. Call this before answering "is X connected?" or "what do we have connected?".',
+        'Check live connection status for Dock (Chief of Staff multi-agent workspace), Google (Gmail + Calendar), GitHub, PayBox wallet, Oura, WHOOP, Vercel, and saved browser logins. Call this before answering "is X connected?" or "what do we have connected?".',
     inputSchema: {
         type: 'object',
         properties: {},
@@ -189,6 +206,7 @@ export const connectionStatusTool: Tool = {
                     paybox: { connected: hasProvider('paybox') },
                     oura: { connected: hasProvider('oura') },
                     whoop: { connected: hasProvider('whoop') },
+                    vercel: { connected: hasProvider('vercel') },
                     browser_sessions: browserRows.map((b) => b.label),
                 },
             }

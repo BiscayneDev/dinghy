@@ -23,6 +23,7 @@ import { weather } from '@/lib/tools/weather'
 import { twitterSearch, twitterTimeline, twitterUserTweets } from '@/lib/tools/twitter'
 import { xFreeTools, xSearchEnabled } from '@/lib/tools/x-free'
 import { healthSleep, healthReadiness, healthActivity, healthHeartRate, healthSummary } from '@/lib/tools/health'
+import { vercelListProjects, vercelListDeployments } from '@/lib/tools/vercel'
 import { githubListRepos, githubGetRepo, githubListIssues, githubGetIssue, githubListPrs, githubGetPr, githubListNotifications, githubGetPrChecks } from '@/lib/tools/github'
 import { COMPUTER_TOOLS } from '@/lib/tools/computer'
 import { BROWSER_SESSION_TOOLS } from '@/lib/tools/browser-sessions'
@@ -60,6 +61,8 @@ export interface ImessageCapabilities {
     xSearch?: boolean
     /** GitHub read tools when GitHub is connected. */
     github?: boolean
+    /** Vercel read tools when Vercel is connected. */
+    vercel?: boolean
     /** Oura or WHOOP health reads. */
     health?: boolean
     /** Dinghy's computer: shell in a persistent per-user sandbox. Default on for bound users. */
@@ -70,6 +73,9 @@ export interface ImessageCapabilities {
 
 /** GitHub reads only in toolsFor (write proposals live in githubActionToolsFor behind Y/N confirmation). */
 export const IMESSAGE_GITHUB_TOOLS: Tool[] = [githubListRepos, githubGetRepo, githubListIssues, githubGetIssue, githubListPrs, githubGetPr, githubGetPrChecks, githubListNotifications]
+
+/** Vercel reads only: projects and deployment status. */
+export const IMESSAGE_VERCEL_TOOLS: Tool[] = [vercelListProjects, vercelListDeployments]
 
 /** Oura / WHOOP reads (whichever is connected). */
 export const IMESSAGE_HEALTH_TOOLS: Tool[] = [healthSummary, healthSleep, healthReadiness, healthActivity, healthHeartRate]
@@ -99,7 +105,7 @@ export function guestToolContext(): UserContext {
 }
 
 export function capabilitiesFor(ctx: UserContext): ImessageCapabilities {
-    return { google: Boolean(ctx.tokens.google), wallet: Boolean(ctx.tokens.paybox), files: true, live: true, search: searchEnabled(), x: Boolean(ctx.tokens.twitter), xFree: true, xSearch: xSearchEnabled(), github: Boolean(ctx.tokens.github), health: Boolean(ctx.tokens.oura || ctx.tokens.whoop), computer: true, googleAccounts: accountsLine(ctx) || undefined }
+    return { google: Boolean(ctx.tokens.google), wallet: Boolean(ctx.tokens.paybox), files: true, live: true, search: searchEnabled(), x: Boolean(ctx.tokens.twitter), xFree: true, xSearch: xSearchEnabled(), github: Boolean(ctx.tokens.github), vercel: Boolean(ctx.tokens.vercel), health: Boolean(ctx.tokens.oura || ctx.tokens.whoop), computer: true, googleAccounts: accountsLine(ctx) || undefined }
 }
 
 /**
@@ -123,6 +129,7 @@ export function toolsFor(ctx: UserContext): Tool[] {
         ...(caps.wallet ? [payboxListCredentials, payboxRequestPayment, payboxGetRequest, payboxCompleteCheckout, payboxManageAccess] : []),
         ...(caps.x ? IMESSAGE_X_TOOLS : []),
         ...(caps.github ? IMESSAGE_GITHUB_TOOLS : []),
+        ...(caps.vercel ? IMESSAGE_VERCEL_TOOLS : []),
         ...(caps.health ? IMESSAGE_HEALTH_TOOLS : []),
         ...(caps.computer !== false ? [...COMPUTER_TOOLS, ...BROWSER_SESSION_TOOLS, ...WORKFLOW_TOOLS] : []),
     ]
