@@ -20,7 +20,8 @@ export function dockToolsFor(
         description:
             `Send a request to the user's paired Dock multi-agent workspace (Chief of Staff: ${chief}). ` +
             `Use when the user asks to have their Dock crew/agents research something, check workspace status, or stage a proposed multi-agent swarm brief (swarms stay proposed at $0.00 until the founder approves). ` +
-            `${chief} runs asynchronously in Dock and sends updates or approval cards back to this iMessage chat.`,
+            `${chief} runs asynchronously in Dock and sends updates or approval cards back to this iMessage chat. ` +
+            `One call per request. This tool only hands work over; it does not return an answer, and a failed call is not retried by you.`,
         inputSchema: {
             type: 'object',
             properties: {
@@ -58,7 +59,15 @@ export function dockToolsFor(
                         },
                     }
                 }
-                return { success: false, error: outcome.error }
+                // Say what actually happened and stop the retry loop: the same call fails the same way.
+                const why = outcome.httpStatus ? ` (Dock answered ${outcome.httpStatus}${outcome.code ? ` ${outcome.code}` : ''})` : ''
+                return {
+                    success: false,
+                    error:
+                        `Dock refused the request${why}. Do not call dispatch_dock_chief again this turn: the same request fails the same way. ` +
+                        `Tell the user plainly that Dock did not take it and nothing is running there, then answer with what you can do yourself right now ` +
+                        `(for example GitHub or web lookups) or ask one specific question. Never say you are retrying or will keep trying.`,
+                }
             } catch (err) {
                 return { success: false, error: err instanceof Error ? err.message : String(err) }
             }

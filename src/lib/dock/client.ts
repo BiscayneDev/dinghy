@@ -16,6 +16,7 @@ export type DockFailure = 'unreachable' | 'unauthorized' | 'not_found' | 'confli
 export type DockResult<T> = { ok: true; data: T } | { ok: false; kind: DockFailure; status?: number; code?: string }
 
 const TIMEOUT_MS = 10_000
+const DOCK_AGENT_KEY = /^[a-z0-9_-]{1,64}$/
 
 export function mapStatus(status: number): DockFailure {
     if (status === 401 || status === 403) return 'unauthorized'
@@ -75,11 +76,14 @@ export const dockApi = {
         dockRequest<PairResponse>(baseUrl, '/api/connector/pair', { code, link_ref: linkRef }, null, f),
     unlink: (baseUrl: string, token: string, f?: typeof fetch) =>
         dockRequest<{ ok?: boolean }>(baseUrl, '/api/connector/unlink', {}, token, f),
-    submitRun: (baseUrl: string, token: string, agent: string, message: string, clientMessageId: string, f?: typeof fetch) =>
+    /** Dock keys agents by lowercase runtime key (/^[a-z0-9_-]{1,64}$/), not by display name, and answers
+     * 400 "Invalid agent" to anything else. Chief runs therefore send no agent at all: Dock uses the
+     * workspace chief. Only a value already shaped like a Dock key is passed through. */
+    submitRun: (baseUrl: string, token: string, agent: string | null | undefined, message: string, clientMessageId: string, f?: typeof fetch) =>
         dockRequest<{ run_id: string; agent_name: string }>(
             baseUrl,
             '/api/connector/runs',
-            { agent, message, client_message_id: clientMessageId },
+            { ...(agent && DOCK_AGENT_KEY.test(agent) ? { agent } : {}), message, client_message_id: clientMessageId },
             token,
             f
         ),

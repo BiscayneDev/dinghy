@@ -230,14 +230,14 @@ export async function submitChiefRun(
 ): Promise<
     | { status: 'dispatched'; agentName: string }
     | { status: 'queued_offline'; agentName: string }
-    | { status: 'error'; error: string }
+    | { status: 'error'; error: string; kind: string; httpStatus?: number; code?: string }
 > {
     const name = link.chief_name
     const trimmed = body.trim().slice(0, MAX_RUN_TEXT)
-    if (!trimmed) return { status: 'error', error: 'Task message is required' }
+    if (!trimmed) return { status: 'error', error: 'Task message is required', kind: 'rejected' }
     const clientMessageId = randomBytes(12).toString('hex')
     const token = decryptTokenFromDb(link.token_ciphertext)
-    const res = await dockApi.submitRun(link.dock_base_url, token, name, trimmed, clientMessageId, deps.fetchImpl)
+    const res = await dockApi.submitRun(link.dock_base_url, token, null, trimmed, clientMessageId, deps.fetchImpl)
     if (res.ok) {
         return { status: 'dispatched', agentName: res.data.agent_name || name }
     }
@@ -250,7 +250,7 @@ export async function submitChiefRun(
         })
         return { status: 'queued_offline', agentName: name }
     }
-    return { status: 'error', error: errorLine(res.kind) }
+    return { status: 'error', error: errorLine(res.kind), kind: res.kind, ...(res.status ? { httpStatus: res.status } : {}), ...(res.code ? { code: res.code } : {}) }
 }
 
 async function routeToChief(deps: DockDeps, link: DockLinkRow, chatGuid: string, body: string): Promise<void> {
@@ -562,7 +562,7 @@ async function sendQueued(deps: DockDeps, row: DockQueueRow, now: number): Promi
 
     if (row.kind === 'run') {
         const p = row.payload as { agent: string; message: string; client_message_id: string }
-        const res = await dockApi.submitRun(link.dock_base_url, token, p.agent, p.message, p.client_message_id, deps.fetchImpl)
+        const res = await dockApi.submitRun(link.dock_base_url, token, null, p.message, p.client_message_id, deps.fetchImpl)
         if (res.ok) {
             await deps.store.updateQueueRow(row.id, { status: 'sent', sent_at: new Date(now).toISOString(), locked_until: null })
             await deps.send(row.chat_guid, `Sent to ${res.data.agent_name || p.agent}.`)
