@@ -153,6 +153,7 @@ export interface PromptCapabilities {
     xSearch?: boolean
     github?: boolean
     githubActions?: boolean
+    vercel?: boolean
     dockChiefName?: string
     health?: boolean
     computer?: boolean
@@ -235,6 +236,10 @@ const GITHUB_READ_LINE =
     'For GitHub (their repos, issues, pull requests, notifications), use the github_ tools and answer in plain words with the repo and number. ' +
     'You can only read GitHub from here; never say you opened, commented on, merged or closed anything.'
 
+const VERCEL_LINE =
+    'For Vercel (their projects, deployments, is the deploy green), use vercel_list_projects and vercel_list_deployments and answer in plain words with the project name and state. ' +
+    'You can only read Vercel from here; never say you deployed, redeployed, rolled back or changed anything. If a project is not found, say so and offer to check GitHub.'
+
 const GITHUB_ACTIONS_LINE =
     'For GitHub (their repos, issues, pull requests, notifications), use the github_ tools and answer in plain words with the repo and number. ' +
     'To open an issue, comment on a PR/issue, or merge a PR, call github_propose_issue, github_propose_comment or github_propose_merge: those only stage an exact draft the user confirms with y, so never say it ran until they confirm.'
@@ -305,6 +310,8 @@ export function buildSystemPrompt(
         prompt += ' ' + invitesPromptLine(caps.invitesLeft)
     }
     if (caps.github) prompt += ' ' + (caps.githubActions ? GITHUB_ACTIONS_LINE : GITHUB_READ_LINE)
+    if (caps.vercel) prompt += ' ' + VERCEL_LINE
+    else if (caps.computer || caps.google) prompt += ' Vercel is not connected. If they ask to connect Vercel or ask about their Vercel projects or deploys, call connect_integration with service="vercel"; it sends a link to a page where they paste a Vercel token. Never ask for the token in chat.'
     if (caps.dockChiefName) {
         prompt += ` This user has paired their Dock multi-agent workspace (Chief of Staff: ${caps.dockChiefName}). When they ask to dispatch work to their Dock crew, stage a multi-agent swarm, or hand a task to ${caps.dockChiefName}, call dispatch_dock_chief and confirm in one short line that ${caps.dockChiefName} is on it and will reply here when ready.`
     } else if (caps.computer || caps.google) {
