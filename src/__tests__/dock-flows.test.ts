@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import { harness, type Route } from './dock-harness'
 import { applyDockEvent, drainDockQueue, handleDockInbound, type DockDeps } from '@/lib/dock/service'
 import { dockApi } from '@/lib/dock/client'
+import { dockToolsFor } from '@/lib/dock/tool'
 import { decryptTokenFromDb } from '@/lib/crypto'
 
 beforeAll(() => {
@@ -261,7 +262,7 @@ describe('@ routing to the Chief of Staff', () => {
         await pairA(s)
         expect(await handleDockInbound(s.deps, 'chatA', '@vic check my sales today')).toBe(true)
         const call = callsTo(s, RUNS)[0]
-        expect(call.body.agent).toBe('Vic')
+        expect(call.body.agent).toBeUndefined()
         expect(call.body.message).toBe('check my sales today')
         expect(s.sent.at(-1)?.text).toBe('Sent to Vic.')
     })
@@ -439,5 +440,45 @@ describe('approval closed notices', () => {
         const notices = s.sent.slice(before).filter((m) => m.text.startsWith('Closed in Dock'))
         expect(notices).toHaveLength(1)
         expect(s.sent.slice(before).some((m) => m.text === 'An approval was closed in Dock.')).toBe(false)
+    })
+})
+
+describe('chief runs match what Dock accepts', () => {
+    // Dock's connector rejects any agent that is not a lowercase key with 400 "Invalid agent".
+    const dockLike: Route = (b) =>
+        typeof b.agent === 'string' && !/^[a-z0-9_-]{1,64}$/.test(b.agent)
+            ? { status: 400, json: { error: 'Invalid agent' } }
+            : { status: 201, json: { run_id: 'r1', agent_name: 'Chief' } }
+
+    it('the dispatch tool sends no display-name agent, so Dock accepts the run', async () => {
+        const s = setup({ [RUNS]: dockLike, [PAIR]: () => ({ status: 200, json: { connector_token: 'tok_1', workspace_id: 'ws1', chief_name: 'Chief' } }) })
+        const link = await pairA(s)
+        const tool = dockToolsFor('chatA', link, () => s.deps)[0]
+        const res = await tool.execute({ task: 'find projects named Culper' }, {} as never)
+        expect(res.success).toBe(true)
+        expect(callsTo(s, RUNS)[0].body.agent).toBeUndefined()
+        expect(callsTo(s, RUNS)[0].body.message).toBe('find projects named Culper')
+    })
+
+    it('a Dock refusal tells the model what happened and not to retry or promise retries', async () => {
+        const s = setup({ [RUNS]: () => ({ status: 400, json: { error: 'No model configured for this agent' } }) })
+        const link = await pairA(s)
+        const tool = dockToolsFor('chatA', link, () => s.deps)[0]
+        const res = await tool.execute({ task: 'anything' }, {} as never)
+        expect(res.success).toBe(false)
+        expect(res.error).toContain('Dock answered 400')
+        expect(res.error).toContain('Do not call dispatch_dock_chief again')
+        expect(res.error).toContain('Never say you are retrying')
+        expect(s.mem.queue).toHaveLength(0)
+    })
+
+    it('a queued run replays without a display-name agent too', async () => {
+        const s = setup({ [RUNS]: () => 'unreachable' })
+        await pairA(s)
+        await handleDockInbound(s.deps, 'chatA', '@vic hello there')
+        s.routes[RUNS] = dockLike
+        await drainDockQueue(s.deps)
+        expect(callsTo(s, RUNS).at(-1)?.body.agent).toBeUndefined()
+        expect(s.mem.queue.every((r) => r.status === 'sent')).toBe(true)
     })
 })
