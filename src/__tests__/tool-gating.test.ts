@@ -41,4 +41,8 @@ describe('gateTools', () => {
   it('offers fewer tools on a plain turn', () => {
     expect(gateTools(all, ['hi']).active.length).toBeLessThan(all.length - 8)
   })
+  it('a project-existence ask turns on GitHub so it can be checked there first', () => {
+    const g = gateTools(all, ['Can you see our new Culper project?'])
+    expect(offered(g)).toContain('github_list_repos')
+  })
 })
