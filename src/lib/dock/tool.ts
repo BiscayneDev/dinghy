@@ -21,7 +21,7 @@ export function dockToolsFor(
             `Send a request to the user's paired Dock multi-agent workspace (Chief of Staff: ${chief}). ` +
             `Use when the user asks to have their Dock crew/agents research something, check workspace status, or stage a proposed multi-agent swarm brief (swarms stay proposed at $0.00 until the founder approves). ` +
             `${chief} runs asynchronously in Dock and sends updates or approval cards back to this iMessage chat. ` +
-            `One call per request. This tool only hands work over; it does not return an answer, and a failed call is not retried by you.`,
+            `Not for finding or checking a repo, code project or site by name: use the GitHub tools for that. One call per request. This tool only hands work over; it does not return an answer, and a failed call is not retried by you.`,
         inputSchema: {
             type: 'object',
             properties: {

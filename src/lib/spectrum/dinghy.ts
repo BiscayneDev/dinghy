@@ -231,6 +231,9 @@ const X_SEARCH_LINE =
 const NO_X_SEARCH_LINE =
     "You can't keyword-search X yet; you can read a post from its link or a specific account's recent posts."
 
+const PROJECT_LOOKUP_LINE =
+    'When they ask whether you can see, find or have a project, repo or site by name ("do you see our new X project"), check their GitHub first: call github_list_repos with perPage 100 and match the name loosely (case-insensitive, partial, hyphens for spaces), then answer with what you found, for example the repo name and when it last changed. ' +
+    'Use Dock only for things that live inside Dock (swarms, briefs, its own workspace), never to look for a repo. If GitHub shows nothing, say that plainly and ask for the exact name or link.'
 const GITHUB_READ_LINE =
     'For GitHub (their repos, issues, pull requests, notifications), use the github_ tools and answer in plain words with the repo and number. ' +
     'You can only read GitHub from here; never say you opened, commented on, merged or closed anything.'
@@ -305,6 +308,7 @@ export function buildSystemPrompt(
         prompt += ' ' + invitesPromptLine(caps.invitesLeft)
     }
     if (caps.github) prompt += ' ' + (caps.githubActions ? GITHUB_ACTIONS_LINE : GITHUB_READ_LINE)
+    if (caps.github && caps.dockChiefName) prompt += ' ' + PROJECT_LOOKUP_LINE
     if (caps.dockChiefName) {
         prompt += ` This user has paired their Dock multi-agent workspace (Chief of Staff: ${caps.dockChiefName}). When they ask to dispatch work to their Dock crew, stage a multi-agent swarm, or hand a task to ${caps.dockChiefName}, call dispatch_dock_chief and confirm in one short line that ${caps.dockChiefName} is on it and will reply here when ready.`
     } else if (caps.computer || caps.google) {

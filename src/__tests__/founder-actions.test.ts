@@ -356,6 +356,11 @@ describe('Solo-founder GitHub & Calendar action loop', () => {
         })
         expect(prompt).toContain('github_propose_merge')
         expect(prompt).toContain('dispatch_dock_chief')
+        // A project-by-name ask checks GitHub first; Dock is only for Dock-internal state
+        expect(prompt).toContain('check their GitHub first')
+        expect(prompt).toContain('never to look for a repo')
+        const noGithub = buildSystemPrompt([], false, { google: true, wallet: false, dockChiefName: 'Chief' })
+        expect(noGithub).not.toContain('check their GitHub first')
 
         // Egress guard covers GitHub proposals and Dock dispatch so Gmail text never leaks verbatim
         expect(isEgressTool('github_propose_issue')).toBe(true)
