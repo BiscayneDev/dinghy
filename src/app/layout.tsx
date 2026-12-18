@@ -4,8 +4,8 @@ import { dmMono, fraunces, schibsted } from "./fonts"
 import "./globals.css"
 
 const SITE_URL = "https://www.getdinghy.sh"
-const TITLE = "Dinghy · Your first mate, one text away"
-const DESCRIPTION = "The personal AI agent for founders over iMessage — ship PRs and triage mail by day, plan trips and spin up generative UI pages by night."
+const TITLE = "Dinghy · Your personal assistant, one text away"
+const DESCRIPTION = "Text Dinghy in iMessage to plan your day, find an email or set a reminder. Pair with Dock to manage your company on the go."
 
 export const viewport: Viewport = {
   width: "device-width",
@@ -53,7 +53,7 @@ export const metadata: Metadata = {
         url: `${SITE_URL}/api/og?v=2`,
         width: 1200,
         height: 630,
-        alt: "Dinghy · Your first mate, one text away",
+        alt: "Dinghy · Your personal assistant, one text away",
         type: "image/png",
       },
     ],
