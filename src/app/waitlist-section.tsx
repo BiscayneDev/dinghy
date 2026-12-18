@@ -1,14 +1,7 @@
 'use client'
 
-import { useState, type FormEvent, type CSSProperties } from 'react'
+import { useState, type FormEvent } from 'react'
 import { normalizeEmail, normalizeName, normalizePhone, normalizeTwitterHandle } from '@/lib/waitlist'
-
-const inputStyle: CSSProperties = {
-  flex: '1 1 220px', minWidth: 0, height: '48px',
-  border: 'none', boxShadow: 'inset 0 0 0 1px rgba(200,210,235,0.24)', borderRadius: '12px',
-  padding: '0 16px', fontFamily: 'var(--sans)', fontSize: '15px',
-  color: 'var(--shell)', background: 'var(--abyss)', outline: 'none',
-}
 
 export function WaitlistSection() {
   const [email, setEmail] = useState('')
@@ -73,13 +66,8 @@ export function WaitlistSection() {
 
   if (status === 'success') {
     return (
-      <div style={{
-        display: 'inline-flex', alignItems: 'center', gap: '10px', minHeight: '48px',
-        boxShadow: 'inset 0 0 0 1px rgba(242,163,128,0.35)', borderRadius: '12px',
-        background: 'rgba(242,163,128,0.08)', padding: '0 22px',
-        fontFamily: 'var(--sans)', fontSize: '15px', color: 'var(--shell)',
-      }}>
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--ember)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <div role="status">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
           <path d="M20 6L9 17l-5-5" />
         </svg>
         {message}
@@ -88,10 +76,9 @@ export function WaitlistSection() {
   }
 
   return (
-    <form onSubmit={handleSubmit} style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+    <form onSubmit={handleSubmit}>
       <input
         type="text"
-        className="wl-input"
         required
         autoComplete="name"
         aria-label="Name"
@@ -100,11 +87,9 @@ export function WaitlistSection() {
         value={name}
         onChange={(e) => setName(e.target.value)}
         disabled={status === 'loading'}
-        style={inputStyle}
       />
       <input
         type="tel"
-        className="wl-input"
         autoComplete="tel"
         inputMode="tel"
         aria-label="Mobile number"
@@ -113,11 +98,9 @@ export function WaitlistSection() {
         value={phone}
         onChange={(e) => setPhone(e.target.value)}
         disabled={status === 'loading'}
-        style={inputStyle}
       />
       <input
         type="text"
-        className="wl-input"
         autoComplete="off"
         autoCapitalize="none"
         spellCheck={false}
@@ -126,11 +109,9 @@ export function WaitlistSection() {
         value={twitter}
         onChange={(e) => setTwitter(e.target.value)}
         disabled={status === 'loading'}
-        style={inputStyle}
       />
       <input
         type="email"
-        className="wl-input"
         required
         autoComplete="email"
         aria-label="Email"
@@ -138,31 +119,15 @@ export function WaitlistSection() {
         value={email}
         onChange={(e) => setEmail(e.target.value)}
         disabled={status === 'loading'}
-        style={inputStyle}
       />
       <button
         type="submit"
-        className="wl-btn"
         disabled={status === 'loading'}
-        style={{
-          flex: '0 0 auto', height: '48px', padding: '0 28px', borderRadius: '999px',
-          fontFamily: 'var(--sans)', fontWeight: 500, fontSize: '15px',
-          color: 'var(--abyss)', background: '#F6EFE4', border: 'none',
-          cursor: status === 'loading' ? 'wait' : 'pointer',
-          opacity: status === 'loading' ? 0.6 : 1,
-          transition: 'background .2s ease',
-        }}
       >
         {status === 'loading' ? 'Joining…' : 'Request beta access'}
       </button>
-      <p style={{ width: '100%', fontFamily: 'var(--sans)', fontSize: '13px', color: 'rgba(200,210,235,0.74)', marginTop: '4px' }}>
-        Use the phone you&apos;ll text Dinghy from. Your invite arrives by email with your personal Dinghy number. No spam.
-      </p>
-      {status === 'error' && (
-        <p style={{ width: '100%', fontFamily: 'var(--sans)', fontSize: '14px', color: 'var(--ember)', marginTop: '4px' }}>
-          {message}
-        </p>
-      )}
+      <p>Use the phone you’ll text Dinghy from. Your invitation will arrive by email.</p>
+      {status === 'error' && <p role="alert">{message}</p>}
     </form>
   )
 }
