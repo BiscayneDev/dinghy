@@ -8,6 +8,10 @@ import StartButton from '../start-button'
 import FirstLookCard from './first-look-card'
 import styles from '../start.module.css'
 
+import { PersonalLine } from '../first-text'
+
+export const viewport = { themeColor: '#faf8f1' }
+
 export const metadata: Metadata = { title: 'Your Dinghy is ready', robots: { index: false, follow: false, noarchive: true } }
 export const dynamic = 'force-dynamic'
 
@@ -26,17 +30,15 @@ export default async function ReadyPage({ params }: { params: Promise<{ token: s
   return (
     <main className={styles.page}>
       <div className={styles.shell}>
-        <div className={styles.brand}><Image src="/icon-512.png" alt="" width="48" height="48" /> Dinghy</div>
-        <p className={styles.eyebrow}>Google connected</p>
-        <h1>{displayName ? `${displayName}, text me to start.` : 'Text me to start.'}</h1>
-        <p className={styles.intro}>This is your personal Dinghy number. Send the first text and I answer right away. Save it as a contact when I send the card.</p>
-        <p className={styles.number}>{prettyPhone(line)}</p>
-        <div className={styles.choices}>
+        <div className={styles.brand}><Image src="/icon-192.png" alt="" width="34" height="34" /> Dinghy</div>
+        <div className={styles.content}>
+          <h1>{displayName ? `${displayName}, your line is ready.` : 'Your line is ready.'}</h1>
+          <PersonalLine line={line} display={prettyPhone(line)} />
+          <FirstLookCard token={token} initial={initial} />
           <StartButton href={startSmsLink(line, START_FIRST_TEXT)} label="Text Dinghy" />
+          <p className={styles.fine}>Send “Hi” from the phone you signed up with. Save my contact card when I reply.</p>
+          <p className={styles.fine}>Wrong Google account? <a href={startGooglePath(token)}>Connect again</a></p>
         </div>
-        <FirstLookCard token={token} initial={initial} />
-        <p className={styles.fallback}>If the button doesn’t open Messages, copy the number above and text it from the phone you signed up with.</p>
-        <p className={styles.fine}>Wrong Google account? <a href={startGooglePath(token)}>Connect again</a>. There’s no invite code.</p>
       </div>
     </main>
   )

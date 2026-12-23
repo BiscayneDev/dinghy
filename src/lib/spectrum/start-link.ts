@@ -1,13 +1,13 @@
 /** Editable first requests that work without connecting an account. */
 export const START_TASKS = [
-  { label: 'Find three useful AI stories today, with sources', text: 'Find three useful AI stories from today and give me the publication dates and sources.' },
-  { label: 'Draft a warm text to get out of dinner tonight', text: "Draft a warm, direct text saying I can't make dinner tonight. Don't invent a reason." },
-  { label: 'Plan a 3-night Austin weekend with a split calculator', text: 'Plan a 3-night weekend in Austin for 6 friends with stays, BBQ spots, and an interactive cost-split page.' },
-  { label: 'Ask my own question', text: '' },
+  { label: 'AI news', text: 'Find three useful AI stories from today and give me the publication dates and sources.' },
+  { label: 'Draft a text', text: "Draft a warm, direct text saying I can't make dinner tonight. Don't invent a reason." },
+  { label: 'Plan a trip', text: 'Plan a 3-night weekend in Austin for 6 friends with stays, BBQ spots, and an interactive cost-split page.' },
+  { label: 'My own', text: '' },
 ] as const
 
 export function startSmsLink(line: string, text: string = START_TASKS[0].text): string {
-  return text ? `sms:${line}?&body=${encodeURIComponent(text)}` : `sms:${line}`
+  return text ? `sms:${line}?&body=${encodeURIComponent(text.replace(/[\uD800-\uDFFF]/gu, '�'))}` : `sms:${line}`
 }
 
 export function startLink(token: string): string {

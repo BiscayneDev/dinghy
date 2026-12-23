@@ -17,7 +17,7 @@ const DECIDE = '/api/connector/approvals/:id/decision'
 function baseRoutes(over: Record<string, Route> = {}): Record<string, Route> {
     return {
         [PAIR]: () => ({ status: 200, json: { connector_token: 'tok_SECRET_1', workspace_id: 'ws1', chief_name: 'Vic' } }),
-        [RUNS]: (b) => ({ status: 201, json: { run_id: 'r1', agent_name: 'Vic' } }),
+        [RUNS]: () => ({ status: 201, json: { run_id: 'r1', agent_name: 'Vic' } }),
         [UNLINK]: () => ({ status: 200, json: { ok: true } }),
         [DECIDE]: () => ({ status: 200, json: { status: 'ok' } }),
         ...over,
@@ -122,9 +122,35 @@ describe('Dock -> Dinghy approval requests and replies', () => {
         const text = s.sent.at(-1)!.text
         expect(text).toContain('Refund #3')
         expect(text).toContain('$40')
-        expect(text).toContain('Reply yes or no')
+        expect(text).toContain('Reply “yes Refund #3” or “no Refund #3”.')
+        expect(text).toContain('Amount · $40\nTo · card ****1234')
+        expect(text).toContain('https://dock.test/approvals/ap1')
         expect(s.mem.approvals.get('ap1')?.status).toBe('pending')
         expect(s.mem.approvals.get('ap1')?.shown_hash).toBe('hash_v1_aaaaaaaaaaaa')
+    })
+
+    it('does not turn a coaching delimiter into the wrong reply', async () => {
+        const s = setup()
+        const link = await pairA(s)
+        await applyDockEvent(s.deps, approvalEvent(s, link.link_ref, { label: 'Refund: review' }))
+        expect(s.sent.at(-1)?.text).toContain('Review this decision in Dock.')
+        expect(callsTo(s, '/api/connector/approvals/')).toHaveLength(0)
+    })
+
+    it('does not reveal or replace another chat’s approval on id collision', async () => {
+        const s = setup()
+        const link = await pairA(s)
+        const event = approvalEvent(s, link.link_ref)
+        await applyDockEvent(s.deps, event)
+        const row = s.mem.approvals.get('ap1')!
+        s.mem.approvals.set('ap1', { ...row, chat_guid: 'other' })
+        const count = s.sent.length
+        for (const type of ['approval.requested', 'approval.closed']) {
+            expect(await applyDockEvent(s.deps, { ...event, type, event_id: type })).toBe('ignored')
+        }
+        expect(s.sent).toHaveLength(count)
+        expect(s.mem.approvals.get('ap1')?.chat_guid).toBe('other')
+        expect(s.mem.approvals.get('ap1')?.status).toBe('pending')
     })
 
     it('a replayed signed event (same event id) is a no-op', async () => {
@@ -358,7 +384,7 @@ describe('webhook scoping', () => {
         const s = setup()
         const link = await pairA(s)
         await applyDockEvent(s.deps, { event_id: 'u1', type: 'run.update', link_ref: link.link_ref, workspace_id: 'ws1', data: { agent_name: 'Vic', text: 'Sales are up 4%.' } })
-        expect(s.sent.at(-1)?.text).toBe('Vic: Sales are up 4%.')
+        expect(s.sent.at(-1)?.text).toBe('Vic · Dock\nSales are up 4%.')
     })
 
     it('delivers the live GitHub PR URL in summary_text when approving a staged Builder PR', async () => {

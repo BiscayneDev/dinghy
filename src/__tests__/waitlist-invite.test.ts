@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 vi.mock('@/lib/supabase/server', () => ({ createServerClient: vi.fn(() => ({})) }))
 import { createServerClient } from '@/lib/supabase/server'
-import { buildWaitlistInvite, sendWaitlistInvite } from '@/lib/email/waitlist-invite'
+import { buildWaitlistInvite } from '@/lib/email/waitlist-invite'
 vi.mock('@/lib/email/waitlist-invite', async (importOriginal) => {
   const original = await importOriginal<typeof import('@/lib/email/waitlist-invite')>()
   return { ...original, sendWaitlistInvite: vi.fn() }
@@ -13,6 +13,13 @@ import { prettyPhone } from '@/lib/spectrum/photon-users'
 import { parseInviteCommand } from '@/lib/spectrum/beta-gate'
 
 describe('waitlist invite email', () => {
+  it('keeps an edited draft inside one SMS body even at a clipped emoji', () => {
+    const draft = 'Pitch? &to=other#plan 📈' + '\ud800'
+    const url = new URL(startSmsLink('+12025550135', draft))
+    expect(url.pathname).toBe('+12025550135')
+    expect([...url.searchParams]).toEqual([['body', 'Pitch? &to=other#plan 📈�']])
+  })
+
   it('prefills a useful task with the assigned line, no code', () => {
     expect(START_TASKS[0].text).toContain('Find three useful AI stories')
     expect(startSmsLink('+16286293507')).toBe(`sms:+16286293507?&body=${encodeURIComponent(START_TASKS[0].text)}`)
@@ -80,7 +87,7 @@ describe('invite idempotency', () => {
       }),
     })
     from.mockReturnValue({ select })
-    vi.mocked(createServerClient).mockReturnValue({ from } as any)
+    vi.mocked(createServerClient).mockReturnValue({ from } as unknown as ReturnType<typeof createServerClient>)
     vi.stubEnv('RESEND_API_KEY', 'k')
     const result = await runWaitlistInvites('chat', { kind: 'email', email: 'test@example.com' })
     expect(result).toContain('Resent invite')
