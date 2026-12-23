@@ -1,3 +1,4 @@
+import { tickFixture, watchEnabled } from '@/lib/spectrum/inbox-watch'
 import { NextRequest, NextResponse } from 'next/server'
 import { createServerClient } from '@/lib/supabase/server'
 import { enqueueOutbox } from '@/lib/spectrum/outbox'
@@ -34,5 +35,13 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 
   const supabase = createServerClient()
   const imessageQueued = await fireImessageReminders(supabase)
+  if (watchEnabled() && process.env.CRON_SECRET) {
+    try {
+      await tickFixture()
+    } catch {
+      // Keep ordinary reminders independent. Never log a provider error or mail payload.
+      return NextResponse.json({ fired: 0, imessageQueued, fixtureDeferred: true })
+    }
+  }
   return NextResponse.json({ fired: 0, imessageQueued })
 }

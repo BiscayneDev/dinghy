@@ -1,3 +1,4 @@
+import { watchCommand, watchEnabled } from './inbox-watch'
 import { createConnectLink, ensureIdentity, isGoogleConnected, isPayboxConnected, isGithubConnected, isHealthConnected, loadFacts, loadHistory, saveMessage, saveMessageReturningId, updateMessageContent, type DinghyFact, type HistoryMessage } from '@/spectrum/store'
 import { wantsPageResend, latestChatFile, verifiedPage, deliverHostedLink } from '@/lib/files/recover'
 import { fileReply } from '@/lib/files/reply'
@@ -384,8 +385,7 @@ async function handleInboundTapback(space: InboundSpace, message: InboundMessage
 }
 
 export async function handleSpectrumMessage(space: InboundSpace, message: InboundMessage): Promise<void> {
-    let turnStartedAt = Date.now()
-    const handlerEntryAt = Date.now()
+    const turnStartedAt = Date.now()
     const inbound = normalizeInbound(message)
     const isAttachment = !inbound && message.content.type === 'attachment'
     if (!inbound && !isAttachment) return
@@ -464,6 +464,14 @@ export async function handleSpectrumMessage(space: InboundSpace, message: Inboun
     if (!role) {
         await handleGatedMessage(space, chatGuid, text)
         return
+    }
+
+    if (watchEnabled() && message.content.type === 'text') {
+        const reply = await watchCommand(chatGuid, senderAddress(message.sender), text)
+        if (reply) {
+            await sendText(space, chatGuid, 'reply', reply)
+            return
+        }
     }
 
     // Dock connector: pair/unlink, @<chief> routing, and yes/no on Dock approvals. Chats with no Dock
