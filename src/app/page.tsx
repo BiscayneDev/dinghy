@@ -1,12 +1,8 @@
 import Image from 'next/image'
 import Link from 'next/link'
-import { Geist, Geist_Mono } from 'next/font/google'
 import { WaitlistSection } from './waitlist-section'
 import { WorkLifeShowcase } from '@/components/landing/WorkLifeShowcase'
 import s from './landing.module.css'
-
-const sans = Geist({ subsets: ['latin'], variable: '--font-geist-sans' })
-const mono = Geist_Mono({ subsets: ['latin'], variable: '--font-geist-mono' })
 
 export const viewport = { themeColor: '#faf8f1' }
 
@@ -16,32 +12,41 @@ function Brand() {
 
 export default function LandingPage() {
   return (
-    <div className={`${s.home} ${sans.variable} ${mono.variable}`}>
+    <div className={s.home}>
       <header className={s.bar}>
         <Brand />
         <nav aria-label="Main">
-          <a href="#showcase">Everyday life</a>
-          <a href="#dock">With Dock</a>
+          <a href="#showcase">Personal</a>
+          <a href="#dock">Company</a>
           <Link href="/privacy">Privacy</Link>
         </nav>
         <div className={s.actions}>
           <Link href="/login">Sign in</Link>
-          <a href="#waitlist" className={s.button}>Join the beta ↓</a>
+          <a href="#waitlist" className={s.button}>Join beta ↓</a>
         </div>
       </header>
       <main>
         <section className={s.hero}>
           <div className={s.intro}>
-            <div>
-              <a className={s.label} href="https://openshipyard.xyz/">By Open Shipyard</a>
-              <h1>Your personal assistant,<br/><em>one text away.</em></h1>
-            </div>
-            <div>
-              <p>Text Dinghy in iMessage to sort out your day, plan a trip or remember the little things. Pair it with Dock to run your company on the go.</p>
-              <a className={s.link} href="#showcase">See a conversation ↓</a>
+            <a className={s.label} href="https://openshipyard.xyz/">By Open Shipyard</a>
+            <h1>Your personal<br/>chief of staff,<br/><em>one text away.</em></h1>
+            <p>Start the day with a brief in iMessage. Hand off the little things to Dinghy. When you need your team, bring in Dock by name.</p>
+            <div className={s.actions}>
+              <a className={s.button} href="#showcase">Try a conversation ↓</a>
+              <a className={s.link} href="#dock">See Dock at work</a>
             </div>
           </div>
-          <Image src="/hero-coast.jpg" alt="A futuristic boat crossing a quiet bay at sunset" width={1456} height={717} priority unoptimized />
+          <div className={s.scene}>
+            <Image src="/hero-coast.jpg" alt="A boat crossing a quiet bay at sunset" fill priority unoptimized />
+            <div className={s.brief}>
+              <div className={s.threadHeader}>
+                <Image src="/icon-192.png" alt="" width={30} height={30} />
+                <strong>Dinghy</strong><span>Example · 7:30 AM</span>
+              </div>
+              <p>Good morning. Your 9 moved to 11, so you’ve got an hour for the pitch deck after school drop-off.</p>
+              <a href="#showcase">Explore your morning ↓</a>
+            </div>
+          </div>
         </section>
 
         <WorkLifeShowcase />

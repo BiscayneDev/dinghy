@@ -287,7 +287,7 @@ async function handleReply(
             await deps.send(chatGuid, 'Nothing is waiting on a yes or no from you.')
             return
         case 'ask':
-            await deps.send(chatGuid, `Which one? ${plan.labels.join(', ')}. Reply "yes <name>" or "no <name>".`)
+            await deps.send(chatGuid, `Which one?\n${plan.labels.map(label => `• ${label}`).join('\n')}\n\nReply “yes” or “no” followed by the full name.`)
             return
         case 'unknown_label':
             await deps.send(chatGuid, `Nothing called that is waiting. Waiting: ${plan.labels.join(', ')}.`)
@@ -309,8 +309,8 @@ async function handleReply(
             // The user saw an older version. Show the current one again; the next reply is for it.
             const row = approvals.find((a) => a.id === plan.approval.id)
             if (row) {
-                await deps.store.setShownHash(row.id, row.details_hash)
                 await deps.send(chatGuid, approvalCard(link.chief_name, row, true))
+                await deps.store.setShownHash(row.id, row.details_hash)
             }
             await deps.send(chatGuid, errorLine('changed'))
             return
@@ -330,7 +330,11 @@ async function decideApproval(
     feedback?: string
 ): Promise<void> {
     const row = await deps.store.getApproval(approvalId)
-    if (!row) return
+    if (!row || row.chat_guid !== chatGuid) return
+    if (row.shown_hash !== row.details_hash) {
+        await deps.send(chatGuid, errorLine('changed'))
+        return
+    }
     // Single resolution: only one reply can move the approval out of 'pending'.
     const claimed = await deps.store.transitionApproval(approvalId, ['pending'], { status: 'decision_queued', decision })
     if (!claimed) {
@@ -391,11 +395,18 @@ function toView(a: DockApprovalRow): ApprovalView {
 }
 
 function approvalCard(chief: string, a: DockApprovalRow, again = false): string {
-    const amount = a.amount_text ? ` for ${a.amount_text}` : ''
-    const dest = a.destination ? ` to ${a.destination}` : ''
-    const lead = again ? 'Updated approval' : `${chief} needs a yes or no`
-    const card = a.card_url ? ` Details: ${a.card_url}` : ''
-    return `${lead} (${a.label}): ${a.action}${amount}${dest}. Reply yes or no.${card}`
+    const lead = again ? 'Updated approval' : 'Review'
+    const lines = [`${chief} · Dock · ${lead}`, '', a.label, a.action]
+    if (a.amount_text) lines.push(`Amount · ${a.amount_text}`)
+    if (a.destination) lines.push(`To · ${a.destination}`)
+    if (a.card_url) lines.push(a.card_url)
+
+    // Only suggest commands that round-trip without becoming feedback or a rename.
+    const label = a.label.trim().replace(/\s+/g, ' ')
+    const safe = label.length <= 36 && !/^(name|rename)$/i.test(label)
+        && ['yes', 'no'].every(word => parseReply(`${word} ${label}`)?.label === label.toLowerCase())
+    lines.push('', safe ? `Reply “yes ${label}” or “no ${label}”.` : 'Review this decision in Dock.')
+    return lines.join('\n')
 }
 
 // ---------------------------------------------------------------- Dock -> Dinghy events
@@ -449,10 +460,10 @@ export async function applyDockEvent(deps: DockDeps, event: DockEvent): Promise<
             }
             // A decided approval never returns to 'pending' from a late or repeated Dock event.
             const before = await deps.store.getApproval(id)
-            if (before && before.status !== 'pending') return 'ignored'
+            if (before && (before.chat_guid !== chat || before.status !== 'pending')) return 'ignored'
             await deps.store.upsertApproval(row)
             const saved = await deps.store.getApproval(id)
-            if (!saved || saved.status !== 'pending') return 'ignored'
+            if (!saved || saved.chat_guid !== chat || saved.details_hash !== hash || saved.status !== 'pending') return 'ignored'
             await deps.send(chat, approvalCard(link.chief_name, { ...saved, shown_hash: null } as DockApprovalRow))
             await deps.store.setShownHash(id, hash)
             return 'applied'
@@ -461,6 +472,7 @@ export async function applyDockEvent(deps: DockDeps, event: DockEvent): Promise<
             const id = str(d.approval_id, 80)
             if (!id) return 'ignored'
             const before = await deps.store.getApproval(id)
+            if (!before || before.chat_guid !== chat) return 'ignored'
             const moved = await deps.store.transitionApproval(id, ['pending', 'decision_queued'], { status: 'closed', resolved: true })
             if (!moved) return 'applied'
             // One closure in a burst is news; the rest are noise. Say which one, and what is still waiting.
@@ -477,7 +489,7 @@ export async function applyDockEvent(deps: DockDeps, event: DockEvent): Promise<
             const text = str(d.text, MAX_RUN_TEXT)
             if (!text) return 'ignored'
             const who = str(d.agent_name, 40) ?? link.chief_name
-            await deps.send(chat, `${who}: ${text}`)
+            await deps.send(chat, `${who} · Dock\n${text}`)
             return 'applied'
         }
         case 'chief.renamed': {
