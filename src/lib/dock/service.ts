@@ -45,6 +45,13 @@ function unreachableLine(name: string): string {
     return `Dock isn't answering. I'll send that to ${name} when it's back.`
 }
 
+export const queuedRunLine = 'I couldn’t confirm whether Dock received this. It’s queued for retry, so please don’t send it again.'
+
+function runErrorLine(kind: string): string {
+    if (kind === 'conflict') return 'Dock says this ID belongs to a different request. Check Dock before sending it again.'
+    return errorLine(kind)
+}
+
 function errorLine(kind: string): string {
     switch (kind) {
         case 'unauthorized':
@@ -250,7 +257,7 @@ export async function submitChiefRun(
         })
         return { status: 'queued_offline', agentName: name }
     }
-    return { status: 'error', error: errorLine(res.kind), kind: res.kind, ...(res.status ? { httpStatus: res.status } : {}), ...(res.code ? { code: res.code } : {}) }
+    return { status: 'error', error: runErrorLine(res.kind), kind: res.kind, ...(res.status ? { httpStatus: res.status } : {}), ...(res.code ? { code: res.code } : {}) }
 }
 
 async function routeToChief(deps: DockDeps, link: DockLinkRow, chatGuid: string, body: string): Promise<void> {
@@ -265,7 +272,7 @@ async function routeToChief(deps: DockDeps, link: DockLinkRow, chatGuid: string,
         return
     }
     if (outcome.status === 'queued_offline') {
-        await deps.send(chatGuid, unreachableLine(name))
+        await deps.send(chatGuid, queuedRunLine)
         return
     }
     await deps.send(chatGuid, outcome.error)
@@ -582,7 +589,7 @@ async function sendQueued(deps: DockDeps, row: DockQueueRow, now: number): Promi
         }
         if (res.kind === 'unreachable') return retryLater(deps, row, now, 'unreachable')
         await failQueued(deps, row, 'failed', res.kind)
-        await deps.send(row.chat_guid, errorLine(res.kind))
+        await deps.send(row.chat_guid, runErrorLine(res.kind))
         return false
     }
 
