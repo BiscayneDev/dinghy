@@ -39,6 +39,11 @@ export function dockToolsFor(
             if (!task) return { success: false, error: 'task is required' }
             try {
                 const outcome = await submitChiefRun(depsFactory(), link, chatGuid, task)
+                if (outcome.status === 'receipt') {
+                    return outcome.verified
+                        ? { success: true, data: { status: 'accepted', note: 'Dock accepted the request. Check Dock for the outcome.' } }
+                        : { success: false, error: 'Confirmation unavailable. Check Dock before reissuing. Do not retry this turn.' }
+                }
                 if (outcome.status === 'dispatched') {
                     return {
                         success: true,

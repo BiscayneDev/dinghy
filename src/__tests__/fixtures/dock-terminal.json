@@ -1,0 +1,41 @@
+{
+  "acceptance": {
+    "receipt_version": 1,
+    "run_id": "33333333-3333-4333-8333-333333333333",
+    "client_message_id": "db16abb4cce53696baeb6210003b3574b51b8acd6e77cd547839f896b362c3e3",
+    "agent_key": "vic",
+    "fingerprint": "756b51e74c6cef1ac4b3808ddecf9e10e34e052ee46b7c5fdb33e104e2a55575",
+    "generation": "55555555-5555-4555-8555-555555555555",
+    "owner_id": "44444444-4444-4444-8444-444444444444",
+    "connection_id": "22222222-2222-4222-8222-222222222222",
+    "workspace_id": "11111111-1111-4111-8111-111111111111",
+    "link_ref": "link_ref_0123456789abcdef"
+  },
+  "cancelled": {
+    "event_id": "14bca3e0-1731-4de3-850e-24f6afdb0e1a",
+    "type": "run.update",
+    "link_ref": "link_ref_0123456789abcdef",
+    "workspace_id": "11111111-1111-4111-8111-111111111111",
+    "data": {
+      "receipt_version": 1,
+      "run_id": "33333333-3333-4333-8333-333333333333",
+      "sequence": 1,
+      "status": "cancelled",
+      "result_saved": false
+    }
+  },
+  "signature": "408964b8f6025bcbabed79f647505c5ebb9da33f0ba9e7dcfb1d02e9ab6fff81",
+  "saved": {
+    "event_id": "14bca3e0-1731-4de3-850e-24f6afdb0e1a",
+    "type": "run.update",
+    "link_ref": "link_ref_0123456789abcdef",
+    "workspace_id": "11111111-1111-4111-8111-111111111111",
+    "data": {
+      "receipt_version": 1,
+      "run_id": "33333333-3333-4333-8333-333333333333",
+      "sequence": 1,
+      "status": "succeeded",
+      "result_saved": true
+    }
+  }
+}
