@@ -31,6 +31,8 @@ export interface DockDeps {
     fetchImpl?: typeof fetch
     now?: () => number
     newLinkRef?: () => string
+    /** Explicit per-turn injection only. Never fall back to legacy after selecting v1. */
+    verifiedChief?: (link: DockLinkRow, chat: string, message: string) => Promise<boolean>
 }
 
 function nowOf(deps: DockDeps): number {
@@ -228,6 +230,7 @@ export async function submitChiefRun(
     chatGuid: string,
     body: string
 ): Promise<
+    | { status: 'receipt'; verified: boolean }
     | { status: 'dispatched'; agentName: string }
     | { status: 'queued_offline'; agentName: string }
     | { status: 'error'; error: string; kind: string; httpStatus?: number; code?: string }
@@ -235,6 +238,13 @@ export async function submitChiefRun(
     const name = link.chief_name
     const trimmed = body.trim().slice(0, MAX_RUN_TEXT)
     if (!trimmed) return { status: 'error', error: 'Task message is required', kind: 'rejected' }
+    if (deps.verifiedChief) {
+        try {
+            return { status: 'receipt', verified: await deps.verifiedChief(link, chatGuid, trimmed) }
+        } catch {
+            return { status: 'receipt', verified: false }
+        }
+    }
     const clientMessageId = randomBytes(12).toString('hex')
     const token = decryptTokenFromDb(link.token_ciphertext)
     const res = await dockApi.submitRun(link.dock_base_url, token, null, trimmed, clientMessageId, deps.fetchImpl)
@@ -260,6 +270,8 @@ async function routeToChief(deps: DockDeps, link: DockLinkRow, chatGuid: string,
         return
     }
     const outcome = await submitChiefRun(deps, link, chatGuid, body)
+    // The v1 transaction owns the single outbox acknowledgement, including replay.
+    if (outcome.status === 'receipt') return
     if (outcome.status === 'dispatched') {
         await deps.send(chatGuid, `Sent to ${outcome.agentName}.`)
         return
