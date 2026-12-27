@@ -314,6 +314,34 @@ describe('@ routing to the Chief of Staff', () => {
         expect(callsTo(s, RUNS)).toHaveLength(0)
     })
 
+    it('distinguishes direct and queued run conflicts from an already decided approval', async () => {
+        const conflict = () => ({ status: 409, json: { error: 'Client message ID already used for a different request' } })
+        const s = setup({ [RUNS]: conflict, [DECIDE]: conflict })
+        const link = await pairA(s)
+        await handleDockInbound(s.deps, 'chatA', '@Vic first')
+        expect(s.sent.at(-1)?.text).toContain('different request')
+        const tool = dockToolsFor('chatA', link, () => s.deps)[0]
+        const result = await tool.execute({ task: 'second' }, {} as never)
+        expect(result.error).toContain('different request')
+        expect(result.error).not.toContain('nothing is running')
+        expect(result.error).toContain('Do not call dispatch_dock_chief again')
+        expect(s.mem.queue).toHaveLength(0)
+        s.routes[RUNS] = () => 'unreachable'
+        await handleDockInbound(s.deps, 'chatA', '@Vic third')
+        expect(s.sent.at(-1)?.text).toContain('queued')
+        const firstId = callsTo(s, RUNS).at(-1)?.body.client_message_id
+        s.routes[RUNS] = conflict
+        await drainDockQueue(s.deps)
+        await drainDockQueue(s.deps)
+        expect(callsTo(s, RUNS)).toHaveLength(4)
+        expect(callsTo(s, RUNS).at(-1)?.body.client_message_id).toBe(firstId)
+        expect(s.mem.queue[0]).toMatchObject({ status: 'failed', last_error: 'conflict' })
+        expect(s.sent.at(-1)?.text).toContain('different request')
+        await applyDockEvent(s.deps, approvalEvent(s, link.link_ref))
+        await handleDockInbound(s.deps, 'chatA', 'yes')
+        expect(s.sent.at(-1)?.text).toContain('already decided')
+    })
+
     it('an offline run is queued, replayed once with the same id, and stays in order', async () => {
         const s = setup({ [RUNS]: () => 'unreachable' })
         await pairA(s)

@@ -1,6 +1,6 @@
 import type { Tool, ToolResult } from '@/lib/llm/types'
 import { dockDepsViaOutbox } from './runtime'
-import { submitChiefRun, type DockDeps } from './service'
+import { queuedRunLine, submitChiefRun, type DockDeps } from './service'
 import { supabaseDockStore, type DockLinkRow } from './store'
 
 export async function loadLinkedDockForChat(chatGuid: string): Promise<DockLinkRow | null> {
@@ -55,9 +55,12 @@ export function dockToolsFor(
                         data: {
                             status: 'queued_offline',
                             chief: outcome.agentName,
-                            note: `Dock is temporarily unreachable; queued for ${outcome.agentName} and will send automatically when Dock answers.`,
+                            note: queuedRunLine,
                         },
                     }
+                }
+                if (outcome.kind === 'conflict') {
+                    return { success: false, error: outcome.error + ' Do not call dispatch_dock_chief again this turn. Do not assume what is running.' }
                 }
                 // Say what actually happened and stop the retry loop: the same call fails the same way.
                 const why = outcome.httpStatus ? ` (Dock answered ${outcome.httpStatus}${outcome.code ? ` ${outcome.code}` : ''})` : ''
