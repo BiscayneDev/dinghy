@@ -38,16 +38,22 @@ export function dockToolsFor(
                 : ''
             if (!task) return { success: false, error: 'task is required' }
             try {
-                const outcome = await submitChiefRun(depsFactory(), link, chatGuid, task)
+                const deps = depsFactory()
+                const outcome = await submitChiefRun(deps, link, chatGuid, task)
                 if (outcome.status === 'dispatched') {
-                    return {
-                        success: true,
-                        data: {
-                            status: 'dispatched',
-                            chief: outcome.agentName,
-                            note: `Dispatched to ${outcome.agentName} in Dock. ${outcome.agentName} will post updates back into this iMessage thread.`,
-                        },
+                    // Keep the exact URL out of model-generated text. Notice failure must never retry an accepted run.
+                    if (outcome.runLink) {
+                        try { await deps.send(chatGuid, outcome.receipt) } catch { /* acceptance still stands */ }
                     }
+                    return { success: true, data: {
+                        status: 'dispatched',
+                        ...(outcome.agentName ? { chief: outcome.agentName } : {}),
+                        note: (outcome.runLink ? 'Accepted by Dock.' : outcome.receipt) +
+                            ' Do not add a URL, claim completion or retry.',
+                    } }
+                }
+                if (outcome.status === 'error' && outcome.kind === 'unconfirmed') {
+                    return { success: false, error: outcome.error + ' Do not call dispatch_dock_chief again this turn.' }
                 }
                 if (outcome.status === 'queued_offline') {
                     return {

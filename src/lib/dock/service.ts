@@ -229,24 +229,62 @@ export async function handleDockInbound(deps: DockDeps, chatGuid: string, text: 
     return true
 }
 
+// A captured tool can outlive its chat's original pairing. Never switch credentials.
+async function samePair(deps: DockDeps, original: DockLinkRow, chat: string): Promise<boolean> {
+    try {
+        const current = await deps.store.getLinkByChat(chat)
+        return original.status === 'linked' && original.chat_guid === chat &&
+            current?.status === 'linked' && current.chat_guid === chat &&
+            current.user_id === original.user_id && current.link_ref === original.link_ref &&
+            current.workspace_ref === original.workspace_ref && current.dock_base_url === original.dock_base_url &&
+            current.token_ciphertext === original.token_ciphertext
+    } catch {
+        return false
+    }
+}
+
+const RUN_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+const acceptedUnlinked = 'Dock accepted the request, but the pairing could not be confirmed. Check Dock directly.'
+
 export async function submitChiefRun(
     deps: DockDeps,
     link: DockLinkRow,
     chatGuid: string,
     body: string
 ): Promise<
-    | { status: 'dispatched'; agentName: string }
+    | { status: 'dispatched'; agentName?: string; receipt: string; runLink?: string }
     | { status: 'queued_offline'; agentName: string }
     | { status: 'error'; error: string; kind: string; httpStatus?: number; code?: string }
 > {
     const name = link.chief_name
     const trimmed = body.trim().slice(0, MAX_RUN_TEXT)
     if (!trimmed) return { status: 'error', error: 'Task message is required', kind: 'rejected' }
+    const original = { ...link }
+    if (!await samePair(deps, original, chatGuid)) {
+        return { status: 'error', kind: 'unconfirmed', error: 'I couldn’t verify the Dock pairing, so I didn’t send this request.' }
+    }
     const clientMessageId = randomBytes(12).toString('hex')
-    const token = decryptTokenFromDb(link.token_ciphertext)
-    const res = await dockApi.submitRun(link.dock_base_url, token, null, trimmed, clientMessageId, deps.fetchImpl)
+    const token = decryptTokenFromDb(original.token_ciphertext)
+    const res = await dockApi.submitRun(original.dock_base_url, token, null, trimmed, clientMessageId, deps.fetchImpl)
     if (res.ok) {
-        return { status: 'dispatched', agentName: res.data.agent_name || name }
+        const ack = res.data
+        if ((res.status !== 200 && res.status !== 201) || !ack || typeof ack !== 'object' || Array.isArray(ack) ||
+            typeof ack.agent_name !== 'string' || !ack.agent_name.trim() || 'error' in ack ||
+            ('status' in ack && ack.status !== 'queued') ||
+            'pending' in ack || 'accepted' in ack || 'ok' in ack || 'success' in ack) {
+            return { status: 'error', kind: 'unconfirmed', error: 'I couldn’t confirm this request. Check Dock before sending it again.' }
+        }
+        if (!await samePair(deps, original, chatGuid)) {
+            return { status: 'dispatched', receipt: acceptedUnlinked }
+        }
+        // Direct acknowledgments only. Never echo an ACK URL or let a configured override choose a destination.
+        const runLink = !('status' in ack) && original.dock_base_url === DEFAULT_DOCK_BASE_URL && deps.baseUrl === DEFAULT_DOCK_BASE_URL &&
+            typeof ack.run_id === 'string' && RUN_UUID.test(ack.run_id)
+            ? `${DEFAULT_DOCK_BASE_URL}/work?run=${ack.run_id.toLowerCase()}` : undefined
+        // Only the paired display name or Dock's default label belongs in chat.
+        const agentName = ack.agent_name === 'Chief' ? 'Chief' : name
+        return { status: 'dispatched', agentName, runLink,
+            receipt: runLink ? `Accepted by Dock. View run\n${runLink}` : `Sent to ${agentName}.` }
     }
     if (res.kind === 'unreachable') {
         await deps.store.enqueue({
@@ -268,7 +306,7 @@ async function routeToChief(deps: DockDeps, link: DockLinkRow, chatGuid: string,
     }
     const outcome = await submitChiefRun(deps, link, chatGuid, body)
     if (outcome.status === 'dispatched') {
-        await deps.send(chatGuid, `Sent to ${outcome.agentName}.`)
+        await deps.send(chatGuid, outcome.receipt)
         return
     }
     if (outcome.status === 'queued_offline') {

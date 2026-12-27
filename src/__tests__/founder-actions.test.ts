@@ -323,7 +323,7 @@ describe('Solo-founder GitHub & Calendar action loop', () => {
             status: 'linked' as const,
         }
         const tools = dockToolsFor(CHAT, link, () => ({
-            store: { enqueue } as never,
+            store: { enqueue, getLinkByChat: async () => link } as never,
             send: vi.fn(),
             baseUrl: link.dock_base_url,
             fetchImpl: fetchMock as unknown as typeof fetch,

@@ -13,7 +13,7 @@
 
 export type DockFailure = 'unreachable' | 'unauthorized' | 'not_found' | 'conflict' | 'critic_blocked' | 'expired' | 'changed' | 'rejected'
 
-export type DockResult<T> = { ok: true; data: T } | { ok: false; kind: DockFailure; status?: number; code?: string }
+export type DockResult<T> = { ok: true; data: T; status?: number } | { ok: false; kind: DockFailure; status?: number; code?: string }
 
 const TIMEOUT_MS = 10_000
 const DOCK_AGENT_KEY = /^[a-z0-9_-]{1,64}$/
@@ -56,7 +56,7 @@ export async function dockRequest<T>(
             return { ok: false, kind, status: res.status, ...(code ? { code } : {}) }
         }
         const data = (await res.json().catch(() => ({}))) as T
-        return { ok: true, data }
+        return { ok: true, data, status: res.status }
     } catch {
         // Network failure or timeout. The message text is not kept: it can include the URL and headers.
         return { ok: false, kind: 'unreachable' }
