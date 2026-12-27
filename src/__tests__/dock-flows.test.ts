@@ -536,3 +536,102 @@ describe('chief runs match what Dock accepts', () => {
         expect(s.mem.queue.every((r) => r.status === 'sent')).toBe(true)
     })
 })
+
+describe('direct Dock Work links', () => {
+    const origin = 'https://dock-harness.vercel.app'
+    const run = 'a6f65959-3e32-4213-85a8-aceb4fbc531a'
+    const receipt = `Accepted by Dock. View run\n${origin}/work?run=${run}`
+    const ack = { agent_name: 'Vic', run_id: run, url: 'https://evil.test/?token=private' }
+    async function linked(route: Route, base = origin) {
+        const s = setup({ [RUNS]: route })
+        s.deps.baseUrl = base
+        const link = await pairA(s)
+        s.sent.length = 0
+        const tool = dockToolsFor('chatA', { ...link }, () => s.deps)[0]
+        return { ...s, link, mention: () => handleDockInbound(s.deps, 'chatA', '@Vic draft a fix'),
+            dispatch: () => tool.execute({ task: 'draft a fix' }, {} as never) }
+    }
+
+    it.each([200, 201])('links only the canonical accepted run for HTTP %i', async status => {
+        const s = await linked(() => ({ status, json: { ...ack, run_id: run.toUpperCase() } }))
+        await s.mention()
+        expect(s.sent).toEqual([{ chat: 'chatA', text: receipt }])
+        expect(callsTo(s, RUNS)).toHaveLength(1)
+    })
+
+    it('sends the exact tool receipt outside model text and never retries if enqueue fails', async () => {
+        const s = await linked(() => ({ status: 201, json: ack }))
+        const result = await s.dispatch()
+        expect(result.success).toBe(true)
+        expect(JSON.stringify(result)).not.toContain(run)
+        expect(s.sent).toEqual([{ chat: 'chatA', text: receipt }])
+        s.deps.send = async () => { throw Error('offline') }
+        expect((await s.dispatch()).success).toBe(true)
+        expect(callsTo(s, RUNS)).toHaveLength(2)
+        expect(s.mem.queue).toHaveLength(0)
+    })
+
+    it.each([undefined, 42, 'invalid', run + '?token=x', run + '\n'])('keeps legacy acknowledgment for %s', async id => {
+        const s = await linked(() => ({ status: 201, json: { ...ack, run_id: id } }))
+        await s.mention()
+        expect(s.sent[0].text).toBe('Sent to Vic.')
+        expect(callsTo(s, RUNS)).toHaveLength(1)
+    })
+
+    it.each(['http://dock.test', 'https://other.test', origin + '.evil.test', origin + '/path', 'runtime'])(
+        'never links an unpinned origin %s', async base => {
+            const s = await linked(() => ({ status: 201, json: ack }), base === 'runtime' ? origin : base)
+            if (base === 'runtime') s.deps.baseUrl = 'https://other.test'
+            await s.mention()
+            expect(s.sent[0].text).toBe('Sent to Vic.')
+        })
+
+    it.each([202, 409, 'array', 'empty', 'pending', 'denied'])('never links ambiguous or conflicting %s', async fault => {
+        const s = await linked(() => ({ status: typeof fault === 'number' ? fault : 200,
+            json: fault === 'array' ? [ack] : fault === 'empty' ? {} : fault === 'denied' ? { ...ack, accepted: false } : fault === 'pending' ? { ...ack, status: 'pending' } : ack }))
+        await s.mention()
+        expect(s.sent[0].text).not.toMatch(/https|Accepted|Sent to/)
+        expect(callsTo(s, RUNS)).toHaveLength(1)
+        expect(s.mem.queue).toHaveLength(0)
+    })
+
+    for (const phase of ['before', 'after']) {
+        it.each(['link_ref', 'workspace_ref', 'user_id', 'token_ciphertext', 'dock_base_url', 'chat_guid', 'status', 'read'])(
+            `checks pairing %s ${phase} submission`, async field => {
+                const change = () => {
+                    if (field === 'read') s.deps.store.getLinkByChat = async () => { throw Error('private') }
+                    else Object.assign(s.link, { [field]: 'replacement' })
+                }
+                const s = await linked(() => {
+                    if (phase === 'after') change()
+                    return { status: 201, json: ack }
+                })
+                if (phase === 'before') change()
+                const result = await s.dispatch()
+                expect(result.success).toBe(phase === 'after')
+                expect(JSON.stringify(result)).not.toMatch(/https|private|Vic|replacement/)
+                expect(callsTo(s, RUNS)).toHaveLength(phase === 'before' ? 0 : 1)
+                expect(s.sent).toHaveLength(0)
+                expect(s.mem.queue).toHaveLength(0)
+            })
+    }
+
+    it('acknowledges acceptance without a link after same-workspace re-pair', async () => {
+        const s = await linked(() => {
+            s.link.link_ref = 'new'
+            return { status: 201, json: ack }
+        })
+        await s.mention()
+        expect(s.sent[0].text).toBe('Dock accepted the request, but the pairing could not be confirmed. Check Dock directly.')
+        expect(callsTo(s, RUNS)).toHaveLength(1)
+    })
+
+    it('keeps retry acknowledgments link-free', async () => {
+        const s = await linked(() => 'unreachable')
+        await s.mention()
+        s.routes[RUNS] = () => ({ status: 200, json: ack })
+        await drainDockQueue(s.deps)
+        expect(s.sent.map(m => m.text).join(' ')).not.toContain('https')
+        expect(s.mem.queue[0].status).toBe('sent')
+    })
+})
