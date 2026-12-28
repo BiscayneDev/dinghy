@@ -163,11 +163,11 @@ describe('Dock -> Dinghy approval requests and replies', () => {
         expect(s.sent.length).toBe(before)
     })
 
-    it('a yes resolves the single approval with the details the user saw', async () => {
+    it('an explicitly labeled yes resolves the single approval with the details the user saw', async () => {
         const s = setup()
         const link = await pairA(s)
         await applyDockEvent(s.deps, approvalEvent(s, link.link_ref))
-        expect(await handleDockInbound(s.deps, 'chatA', 'yes')).toBe(true)
+        expect(await handleDockInbound(s.deps, 'chatA', 'yes Refund #3')).toBe(true)
         const call = callsTo(s, '/api/connector/approvals/ap1/decision')[0]
         expect(call.body).toEqual({ decision: 'approve', expected_details_hash: 'hash_v1_aaaaaaaaaaaa' })
         expect(call.auth).toBe('Bearer tok_SECRET_1')
@@ -175,12 +175,24 @@ describe('Dock -> Dinghy approval requests and replies', () => {
         expect(s.sent.at(-1)?.text).toContain('Approved')
     })
 
+    it.each([true, false])('does not consume unrelated yes/link requests for a pending or expired approval (%s)', async live => {
+        const s = setup()
+        const link = await pairA(s)
+        await applyDockEvent(s.deps, approvalEvent(s, link.link_ref))
+        if (!live) s.clock.t += 60 * 60_000
+        for (const text of ['yes', 'ok', 'Ok send me the link', 'ok Refund #3', 'No just add it to the file']) {
+            expect(await handleDockInbound(s.deps, 'chatA', text)).toBe(false)
+        }
+        expect(s.mem.approvals.get('ap1')?.status).toBe('pending')
+        expect(callsTo(s, '/api/connector/approvals/')).toHaveLength(0)
+    })
+
     it('a second reply cannot resolve the same approval again', async () => {
         const s = setup()
         const link = await pairA(s)
         await applyDockEvent(s.deps, approvalEvent(s, link.link_ref))
-        await handleDockInbound(s.deps, 'chatA', 'no')
-        await handleDockInbound(s.deps, 'chatA', 'yes')
+        await handleDockInbound(s.deps, 'chatA', 'no Refund #3')
+        await handleDockInbound(s.deps, 'chatA', 'yes Refund #3')
         expect(callsTo(s, '/api/connector/approvals/ap1/decision')).toHaveLength(1)
         expect(s.mem.approvals.get('ap1')?.decision).toBe('reject')
     })
@@ -190,19 +202,17 @@ describe('Dock -> Dinghy approval requests and replies', () => {
         const linkA = await pairA(s, 'chatA', 'AAAA-1111')
         await pairA(s, 'chatB', 'BBBB-2222')
         await applyDockEvent(s.deps, approvalEvent(s, linkA.link_ref))
-        await handleDockInbound(s.deps, 'chatB', 'yes')
-        expect(s.sent.at(-1)?.text).toContain('Nothing is waiting')
+        expect(await handleDockInbound(s.deps, 'chatB', 'yes Refund #3')).toBe(false)
         expect(callsTo(s, '/api/connector/approvals/ap1/decision')).toHaveLength(0)
         expect(s.mem.approvals.get('ap1')?.status).toBe('pending')
     })
 
-    it('with several pending approvals a bare yes asks; a labelled reply picks one', async () => {
+    it('with several pending approvals a bare yes falls through; a labelled reply picks one', async () => {
         const s = setup()
         const link = await pairA(s)
         await applyDockEvent(s.deps, approvalEvent(s, link.link_ref, { id: 'ap1', label: 'Refund #3', hash: 'hash_a_aaaaaaaaaaaa' }))
         await applyDockEvent(s.deps, approvalEvent(s, link.link_ref, { id: 'ap2', label: 'Payout #9', hash: 'hash_b_bbbbbbbbbbbb' }))
-        await handleDockInbound(s.deps, 'chatA', 'yes')
-        expect(s.sent.at(-1)?.text).toContain('Which one?')
+        expect(await handleDockInbound(s.deps, 'chatA', 'yes')).toBe(false)
         expect(callsTo(s, '/api/connector/approvals/')).toHaveLength(0)
         await handleDockInbound(s.deps, 'chatA', 'no payout #9')
         expect(callsTo(s, '/api/connector/approvals/ap2/decision')[0].body.decision).toBe('reject')
@@ -214,7 +224,7 @@ describe('Dock -> Dinghy approval requests and replies', () => {
         const link = await pairA(s)
         await applyDockEvent(s.deps, approvalEvent(s, link.link_ref, { expiresInMs: 5 * 60 * 1000 }))
         s.clock.t += 6 * 60 * 1000
-        await handleDockInbound(s.deps, 'chatA', 'yes')
+        await handleDockInbound(s.deps, 'chatA', 'yes Refund #3')
         expect(s.sent.at(-1)?.text).toContain('expired')
         expect(callsTo(s, '/api/connector/approvals/')).toHaveLength(0)
         expect(s.mem.approvals.get('ap1')?.status).toBe('expired')
@@ -225,7 +235,7 @@ describe('Dock -> Dinghy approval requests and replies', () => {
         const s = setup({ [DECIDE]: mode === 'queued' ? () => 'unreachable' : unknown })
         const link = await pairA(s)
         await applyDockEvent(s.deps, approvalEvent(s, link.link_ref))
-        await handleDockInbound(s.deps, 'chatA', 'yes')
+        await handleDockInbound(s.deps, 'chatA', 'yes Refund #3')
         if (mode === 'queued') {
             s.routes[DECIDE] = unknown
             await drainDockQueue(s.deps)
@@ -236,7 +246,7 @@ describe('Dock -> Dinghy approval requests and replies', () => {
         )
         expect(s.mem.approvals.get('ap1')?.status).toBe('closed')
         await drainDockQueue(s.deps)
-        await handleDockInbound(s.deps, 'chatA', 'yes')
+        await handleDockInbound(s.deps, 'chatA', 'yes Refund #3')
         expect(callsTo(s, '/api/connector/approvals/ap1/decision')).toHaveLength(mode === 'queued' ? 2 : 1)
     })
 
@@ -250,7 +260,7 @@ describe('Dock -> Dinghy approval requests and replies', () => {
         const s = setup({ [DECIDE]: () => ({ status, json }) })
         const link = await pairA(s)
         await applyDockEvent(s.deps, approvalEvent(s, link.link_ref))
-        await handleDockInbound(s.deps, 'chatA', reply)
+        await handleDockInbound(s.deps, 'chatA', reply + ' Refund #3')
         expect(s.sent.at(-1)?.text).toContain(line)
         expect(s.mem.approvals.get('ap1')?.status).toBe(state)
     })
@@ -259,7 +269,7 @@ describe('Dock -> Dinghy approval requests and replies', () => {
         const s = setup({ [DECIDE]: () => 'unreachable' })
         const link = await pairA(s)
         await applyDockEvent(s.deps, approvalEvent(s, link.link_ref))
-        await handleDockInbound(s.deps, 'chatA', 'yes')
+        await handleDockInbound(s.deps, 'chatA', 'yes Refund #3')
         expect(s.sent.at(-1)?.text).toContain("isn't answering")
         expect(s.mem.approvals.get('ap1')?.status).toBe('decision_queued')
         expect(s.mem.queue).toHaveLength(1)
@@ -275,7 +285,7 @@ describe('Dock -> Dinghy approval requests and replies', () => {
         const s = setup({ [DECIDE]: () => 'unreachable' })
         const link = await pairA(s)
         await applyDockEvent(s.deps, approvalEvent(s, link.link_ref, { expiresInMs: 10 * 60 * 1000 }))
-        await handleDockInbound(s.deps, 'chatA', 'yes')
+        await handleDockInbound(s.deps, 'chatA', 'yes Refund #3')
         s.routes[DECIDE] = () => ({ status: 200, json: {} })
         s.clock.t += 2 * 60 * 60 * 1000
         await drainDockQueue(s.deps)
@@ -288,7 +298,7 @@ describe('Dock -> Dinghy approval requests and replies', () => {
         const s = setup({ [DECIDE]: () => 'unreachable' })
         const link = await pairA(s)
         await applyDockEvent(s.deps, approvalEvent(s, link.link_ref))
-        await handleDockInbound(s.deps, 'chatA', 'yes')
+        await handleDockInbound(s.deps, 'chatA', 'yes Refund #3')
         s.mem.approvals.get('ap1')!.details_hash = 'hash_v2_cccccccccccc'
         s.routes[DECIDE] = () => ({ status: 200, json: {} })
         await drainDockQueue(s.deps)
@@ -296,11 +306,10 @@ describe('Dock -> Dinghy approval requests and replies', () => {
         expect(s.mem.approvals.get('ap1')?.status).toBe('pending')
     })
 
-    it('a reply with nothing pending gets a short answer and no Dock call', async () => {
+    it('a reply with nothing pending falls through without a Dock call', async () => {
         const s = setup()
         await pairA(s)
-        await handleDockInbound(s.deps, 'chatA', 'approve')
-        expect(s.sent.at(-1)?.text).toContain('Nothing is waiting')
+        expect(await handleDockInbound(s.deps, 'chatA', 'approve')).toBe(false)
         expect(callsTo(s, '/api/connector/approvals/')).toHaveLength(0)
     })
 
@@ -373,7 +382,7 @@ describe('@ routing to the Chief of Staff', () => {
         expect(s.mem.queue[0]).toMatchObject({ status: 'failed', last_error: 'conflict' })
         expect(s.sent.at(-1)?.text).toContain('different request')
         await applyDockEvent(s.deps, approvalEvent(s, link.link_ref))
-        await handleDockInbound(s.deps, 'chatA', 'yes')
+        await handleDockInbound(s.deps, 'chatA', 'yes Refund #3')
         expect(s.sent.at(-1)?.text).toContain('already decided')
     })
 
@@ -415,10 +424,10 @@ describe('rename confirmation', () => {
         const s = setup()
         const link = await pairA(s)
         await applyDockEvent(s.deps, { event_id: 'rn1', type: 'chief.renamed', link_ref: link.link_ref, workspace_id: 'ws1', data: { old_name: 'Vic', new_name: 'Nova' } })
-        expect(s.sent.at(-1)?.text).toContain('Reply yes to start routing @Nova')
+        expect(s.sent.at(-1)?.text).toContain('Reply yes rename to start routing @Nova')
         expect(await handleDockInbound(s.deps, 'chatA', '@nova hi')).toBe(false)
         expect(await handleDockInbound(s.deps, 'chatA', '@vic hi')).toBe(true)
-        await handleDockInbound(s.deps, 'chatA', 'yes')
+        await handleDockInbound(s.deps, 'chatA', 'yes rename')
         expect(s.mem.links.get('chatA')?.chief_name).toBe('Nova')
         expect(await handleDockInbound(s.deps, 'chatA', '@nova hi')).toBe(true)
     })
@@ -427,7 +436,7 @@ describe('rename confirmation', () => {
         const s = setup()
         const link = await pairA(s)
         await applyDockEvent(s.deps, { event_id: 'rn2', type: 'chief.renamed', link_ref: link.link_ref, workspace_id: 'ws1', data: { old_name: 'Vic', new_name: 'Nova' } })
-        await handleDockInbound(s.deps, 'chatA', 'no')
+        await handleDockInbound(s.deps, 'chatA', 'no rename')
         expect(s.mem.links.get('chatA')?.chief_name).toBe('Vic')
         expect(s.mem.links.get('chatA')?.pending_chief_name).toBeNull()
     })
@@ -463,11 +472,11 @@ describe('webhook scoping', () => {
         })
         const link = await pairA(s)
         await applyDockEvent(s.deps, approvalEvent(s, link.link_ref, { id: 'ap_pr_142', label: 'Draft PR · BiscayneDev/dock', hash: 'a'.repeat(64) }))
-        await handleDockInbound(s.deps, 'chatA', 'Y')
+        await handleDockInbound(s.deps, 'chatA', 'Y Draft PR · BiscayneDev/dock')
         expect(s.sent.at(-1)?.text).toBe('Approved. Draft PR #142 opened in BiscayneDev/dock: https://github.com/BiscayneDev/dock/pull/142')
     })
 
-    it('forwards coaching feedback on N: <feedback> and delivers V2 revision confirmation', async () => {
+    it('forwards coaching feedback on N <label>: <feedback> and delivers V2 revision confirmation', async () => {
         let capturedBody: Record<string, unknown> | null = null
         const s = setup({
             [DECIDE]: (b) => {
@@ -485,7 +494,7 @@ describe('webhook scoping', () => {
         })
         const link = await pairA(s)
         await applyDockEvent(s.deps, approvalEvent(s, link.link_ref, { id: 'ap_x402_1', label: 'x402 Endpoint', hash: 'b'.repeat(64) }))
-        await handleDockInbound(s.deps, 'chatA', 'N: price it at $0.50 USDC instead')
+        await handleDockInbound(s.deps, 'chatA', 'N x402 Endpoint: price it at $0.50 USDC instead')
         expect(capturedBody).toEqual({
             decision: 'reject',
             expected_details_hash: 'b'.repeat(64),
@@ -681,7 +690,7 @@ describe.each(['direct', 'queued'])('%s Dock decision acknowledgments', mode => 
             return route(...args)
         }
         if (mode === 'direct') s.routes[DECIDE] = respond
-        await handleDockInbound(s.deps, 'chatA', reply)
+        await handleDockInbound(s.deps, 'chatA', reply + ' Private patch')
         if (mode === 'queued') {
             s.routes[DECIDE] = respond
             await drainDockQueue(s.deps)
@@ -701,7 +710,7 @@ describe.each(['direct', 'queued'])('%s Dock decision acknowledgments', mode => 
         expect(s.mem.approvals.get('ap1')?.status).toBe('closed')
         if (mode === 'queued') expect(s.mem.queue[0]?.status).toBe('failed')
         await drainDockQueue(s.deps)
-        await handleDockInbound(s.deps, 'chatA', 'yes')
+        await handleDockInbound(s.deps, 'chatA', 'yes Refund #3')
         expect(callsTo(s, '/api/connector/approvals/')).toHaveLength(mode === 'direct' ? 1 : 2)
     })
 
@@ -746,7 +755,7 @@ describe('Dock approval dispatch scope', () => {
             if (args[2].status === 'decision_queued') s.mem.links.get('chatA')!.link_ref = 'new'
             return moved
         }
-        await handleDockInbound(s.deps, 'chatA', 'yes')
+        await handleDockInbound(s.deps, 'chatA', 'yes Refund #3')
         expect(callsTo(s, '/api/connector/approvals/')).toHaveLength(0)
         expect(s.sent.at(-1)?.text).toContain('Check Dock')
     })
@@ -755,7 +764,7 @@ describe('Dock approval dispatch scope', () => {
         const s = setup({ [DECIDE]: () => 'unreachable' })
         const link = await pairA(s)
         await applyDockEvent(s.deps, approvalEvent(s, link.link_ref))
-        await handleDockInbound(s.deps, 'chatA', 'yes')
+        await handleDockInbound(s.deps, 'chatA', 'yes Refund #3')
         Object.assign(s.mem.approvals.get('ap1')!, change)
         await drainDockQueue(s.deps)
         expect(callsTo(s, '/api/connector/approvals/')).toHaveLength(1)

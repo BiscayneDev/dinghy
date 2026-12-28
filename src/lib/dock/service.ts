@@ -221,9 +221,15 @@ export async function handleDockInbound(deps: DockDeps, chatGuid: string, text: 
     // Dinghy's own yes/no confirmations (money actions it asked for itself) keep today's handling.
     if (deps.hasOwnPending && (await deps.hasOwnPending(chatGuid))) return false
 
-    // Nothing is waiting on a yes/no: a sentence that merely starts with "no" or "ok" is an
-    // ordinary message for Dinghy, not a Dock reply to swallow. A bare yes/no keeps its answer.
-    if ((intent.label !== null || intent.feedback) && !link.pending_chief_name && (await deps.store.listApprovals(chatGuid)).length === 0) return false
+    // Production cards name the exact decision. A bare yes/no has no durable
+    // authority tying it to that card, and an arbitrary "ok ..." is not an
+    // approval command. Do not consume a different request (or mutate an
+    // expired row) just because a Dock approval happens to be pending.
+    if (!intent.label || !/^(?:yes|y|approve|no|n|reject)\s+/i.test(text.trim())) return false
+    const rename = link.pending_chief_name && /^(?:name|rename)$/i.test(intent.label)
+    const matches = (await deps.store.listApprovals(chatGuid)).some(a =>
+        a.status === 'pending' && a.label.trim().toLowerCase().replace(/\s+/g, ' ') === intent.label)
+    if (!rename && !matches) return false
 
     await handleReply(deps, link, chatGuid, intent)
     return true
@@ -591,7 +597,7 @@ export async function applyDockEvent(deps: DockDeps, event: DockEvent): Promise<
             await deps.store.setChiefName(chat, null, newName)
             await deps.send(
                 chat,
-                `Dock renamed ${oldName} to ${newName}. Reply yes to start routing @${newName} to Dock, or no to keep ${oldName}.`
+                `Dock renamed ${oldName} to ${newName}. Reply yes rename to start routing @${newName} to Dock, or no rename to keep ${oldName}.`
             )
             return 'applied'
         }

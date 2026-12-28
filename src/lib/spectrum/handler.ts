@@ -1,4 +1,6 @@
 import { watchCommand, watchEnabled } from './inbox-watch'
+import { connectName, isPossibleConnectReply, promisedConnectService, resolveConnectIntent } from './connect-intent'
+import { buildDockChatConnectLink } from '@/lib/dock/chat-connect'
 import { createConnectLink, ensureIdentity, isGoogleConnected, isPayboxConnected, isGithubConnected, isHealthConnected, loadFacts, loadHistory, saveMessage, saveMessageReturningId, updateMessageContent, type DinghyFact, type HistoryMessage } from '@/spectrum/store'
 import { wantsPageResend, latestChatFile, verifiedPage, deliverHostedLink } from '@/lib/files/recover'
 import { fileReply } from '@/lib/files/reply'
@@ -472,6 +474,71 @@ export async function handleSpectrumMessage(space: InboundSpace, message: Inboun
         const reply = await watchCommand(chatGuid, senderAddress(message.sender), text)
         if (reply) {
             await sendText(space, chatGuid, 'reply', reply)
+            return
+        }
+    }
+
+    // A connector link is not an approval to execute anything. Resolve this
+    // conversation before either Dock approvals or Dinghy's own action drafts.
+    // Never put an expiring bearer URL into history or a chat-only outbox retry.
+    if (inbound?.kind === 'text' && isPossibleConnectReply(text)) {
+        const intent = resolveConnectIntent(text, await Promise.resolve().then(() => loadHistory(chatGuid, 1)).catch(() => []), replyTo)
+        if (intent) {
+            const direct = space.kind ? space.kind === 'direct' : /^(?:any|iMessage);-;[^;]+$/i.test(chatGuid)
+            const sender = senderAddress(message.sender)
+            const current = async () => {
+                if (!direct || !sender || boundUserId === undefined) return false
+                const legacy = /^(?:any|iMessage);-;([^;]+)$/i.exec(chatGuid)
+                if (legacy && legacy[1].toLowerCase() !== (message.sender?.handle ?? sender).toLowerCase()) return false
+                await assertAccountActive(boundUserId ?? undefined, chatGuid)
+                const { data, error } = await createServerClient().from('spectrum_identities')
+                    .select('user_id, handle').eq('chat_guid', chatGuid).maybeSingle()
+                return !error && Boolean(data) && (data?.user_id ?? null) === boundUserId && data?.handle === sender
+            }
+            const record = async (line: string) => {
+                await saveMessage(chatGuid, 'user', text)
+                await saveMessage(chatGuid, 'assistant', line)
+            }
+            try {
+                if (!await current()) {
+                    await originalSend('Use your private Dinghy chat to connect an account.')
+                    return
+                }
+                // This was not a confirmation of an unrelated own-action draft.
+                await cancelPendingActions(chatGuid).catch(() => {})
+                if (intent.kind !== 'link') {
+                    const line = intent.kind === 'clarify' ? 'Which account should I connect: GitHub, Google, Dock, PayBox, Oura or WHOOP?'
+                        : intent.kind === 'decline' ? 'Okay, I won’t start a new connection.'
+                        : `Approve on the ${connectName(intent.service)} connect page, not by replying yes here.`
+                    await originalSend(line)
+                    await record(line)
+                    return
+                }
+                const service = intent.service
+                if (service === 'dock' && !boundUserId) {
+                    await originalSend('Connect your Google account first, then ask me to connect Dock.')
+                    return
+                }
+                const link = service === 'dock'
+                    ? buildDockChatConnectLink({ chatGuid, userId: boundUserId! })
+                    : await createConnectLink(chatGuid, service === 'google' ? (wantsAnotherGoogle(text) ? 'connect my other gmail' : 'connect my gmail') : `connect ${service}`, service)
+                const line = `Tap to connect ${connectName(service)}. Review and approve on the connect page.`
+                // The signed token must reach only the still-current direct
+                // binding. A transport rejection has unknown acceptance; never
+                // replay the private link from an outbox after a rebind.
+                if (!await current()) return
+                await originalSend(`${line}\n${link}`)
+                if (await current().catch(() => false)) await record(line).catch(() => {})
+            } catch {
+                // No URL or provider error may enter logs or the model.
+                if (await current().catch(() => false)) {
+                    const name = 'service' in intent ? connectName(intent.service) : 'the account'
+                    const failure = `I couldn't confirm delivery of the ${name} connect link. Ask me to connect ${name} again for a fresh link.`
+                    await originalSend(failure).then(async () => {
+                        if (await current().catch(() => false)) await record(failure).catch(() => {})
+                    }).catch(() => {})
+                }
+            }
             return
         }
     }
@@ -1225,7 +1292,20 @@ export async function handleSpectrumMessage(space: InboundSpace, message: Inboun
         // A bare URL on the reply's last line goes out as its own rich-link
         // bubble so the preview card unfurls (articles, bookings, pages).
         // iMessage shows markdown as raw asterisks: send and store plain text.
-        const plainReply = toPlainText(reply)
+        let plainReply = toPlainText(reply)
+        const queuedLink = takeLooseConnectLink(chatGuid)
+        const promised = promisedConnectService(plainReply)
+        if (queuedLink) {
+            // Do not tell someone to tap a link before the transport has
+            // accepted it. An explicit recovery request takes the private
+            // one-shot path above; old model tools retain the existing sender.
+            const delivered = await sendLink(space as LinkSender, chatGuid, 'connect_link', queuedLink).catch(() => false)
+            if (!delivered) plainReply = "I couldn't confirm link delivery. Ask me to connect the account again for a fresh link."
+            else if (plainReply.includes(queuedLink)) plainReply = 'Tap the connect link and review the permissions on the connect page.'
+            else if (promised) plainReply = 'Tap the connect link and review the permissions on the connect page.'
+        } else if (promised) {
+            plainReply = `I haven't generated a ${connectName(promised)} connect link yet. Ask me to connect ${connectName(promised)} for a fresh link.`
+        }
         const split = splitStandaloneUrl(plainReply)
         let answerDelivered = false
         if (split.url) {
@@ -1250,12 +1330,6 @@ export async function handleSpectrumMessage(space: InboundSpace, message: Inboun
             const preview = renderProposal(proposal)
             await sendText(space, chatGuid, 'reply', preview)
             await saveMessage(chatGuid, 'assistant', preview).catch((err) => logErr('message save failed', err))
-        }
-        // google_connect queued a link this turn: send it as its own bubble so the
-        // rich preview shows, unless the reply already carries it.
-        const queuedLink = takeLooseConnectLink(chatGuid)
-        if (queuedLink && !plainReply.includes(queuedLink)) {
-            await sendLink(space as LinkSender, chatGuid, 'connect_link', queuedLink).catch((err) => logErr('queued connect link failed', err))
         }
         // Remember the exact request each shipped page was made from on the file's own row (not chat history), before it is sent.
         if (deliverable && toolCtx?.userId) for (const file of fileTools?.files() ?? []) if (file.hosted?.url) await saveFileOrigin({ userId: toolCtx.userId, chatGuid, url: file.hosted.url, request: deliverable.request, googleDerived: replyTainted, kind: deliverable.kind }).catch((err) => logErr('file origin save failed', err))

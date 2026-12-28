@@ -7,6 +7,8 @@ const recordUsage = vi.fn()
 const isOver = vi.fn()
 const claimLimitNotice = vi.fn()
 const ackResume = vi.fn(async (_id: string) => {})
+let claim = { id: 'r1', pendingRequest: 'what is on my calendar', provider: 'google' }
+let tokens: Record<string, unknown> = {}
 
 vi.mock('@/lib/supabase/server', () => ({ createServerClient: () => ({}) }))
 vi.mock('@/lib/integrations/google-accounts', () => ({ googleAccountsOf: () => [] }))
@@ -24,7 +26,7 @@ vi.mock('@/lib/spectrum/dinghy', () => ({
 vi.mock('@/lib/spectrum/connect-lines', () => ({ googleConnectedLine: () => 'google is connected ✓', isConnectRequest: () => false }))
 vi.mock('@/lib/spectrum/imessage-tools', () => ({
   capabilitiesFor: () => ({ google: false }),
-  loadImessageToolContext: async () => ({ userId: 'u1' }),
+  loadImessageToolContext: async () => ({ userId: 'u1', tokens }),
   toolsFor: () => [{ name: 't' }],
 }))
 vi.mock('@/lib/spectrum/actions', () => ({ actionToolsFor: () => null, renderProposal: () => '' }))
@@ -42,7 +44,7 @@ vi.mock('@/lib/files/render', () => ({ renderFile: async () => ({}) }))
 vi.mock('@/lib/files/tool', () => ({ parseFileInput: () => ({}) }))
 vi.mock('@/spectrum/store', () => ({
   ackResume: (id: string) => ackResume(id),
-  claimPendingResume: async () => ({ id: 'r1', pendingRequest: 'what is on my calendar', provider: 'google' }),
+  claimPendingResume: async () => claim,
   listUnresumedResumeChats: async () => ['chat-1'],
   loadFacts: async () => [],
   loadHistory: async () => [],
@@ -57,6 +59,8 @@ const req = () => new NextRequest('http://x/api/cron/spectrum-sweep', { headers:
 
 beforeEach(() => {
   process.env.CRON_SECRET = 's'
+  claim = { id: 'r1', pendingRequest: 'what is on my calendar', provider: 'google' }
+  tokens = {}
   for (const m of [send, chatWithTools, chat, recordUsage, isOver, claimLimitNotice, ackResume]) m.mockClear()
   isOver.mockResolvedValue({ over: false })
   claimLimitNotice.mockResolvedValue(true)
@@ -64,6 +68,25 @@ beforeEach(() => {
 })
 
 describe('spectrum-sweep google-connect resume metering', () => {
+  it.each(['github', 'paybox', 'oura', 'whoop'])('a completed %s connect-only request acknowledges without a model call', async provider => {
+    claim = { id: 'r1', pendingRequest: 'connect ' + provider, provider }
+    tokens = { [provider]: {} }
+    await GET(req())
+    expect(send).toHaveBeenCalledWith(expect.stringContaining(provider + ' is connected'))
+    expect(chatWithTools).not.toHaveBeenCalled()
+    expect(chat).not.toHaveBeenCalled()
+    expect(recordUsage).not.toHaveBeenCalled()
+    expect(ackResume).toHaveBeenCalledWith('r1')
+  })
+  it('retains the task-bearing GitHub resume instead of suppressing the task', async () => {
+    claim = { id: 'r1', pendingRequest: 'check my PRs', provider: 'github' }
+    tokens = { github: {} }
+    chatWithTools.mockResolvedValueOnce({ reply: 'one PR' })
+    await GET(req())
+    expect(chatWithTools).toHaveBeenCalledTimes(1)
+    expect(ackResume).toHaveBeenCalledWith('r1')
+  })
+
   it('passes onUsage and records usage under source "resume"', async () => {
     chatWithTools.mockImplementation(async (_h: unknown, opts: { onUsage: (u: unknown) => void }) => {
       opts.onUsage({ model: 'm', inputTokens: 10, outputTokens: 5, costUsd: 0.01, latencyMs: 5 })

@@ -161,6 +161,7 @@ export const connectionStatusTool: Tool = {
                 listCapabilities(ctx.userId, 'browser_session').catch(() => []),
             ])
 
+            if (tokenRes.error) return { success: false, error: 'Could not check account connections right now. Their status is unknown.' }
             const rows = (tokenRes.data ?? []) as Array<{
                 provider: string
                 provider_account_email: string | null
