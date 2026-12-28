@@ -15,6 +15,7 @@ import { getSpectrumApp, getImessage } from '@/lib/spectrum/app'
 import { claimOutboxBatch, markOutboxFailed, markOutboxSent } from '@/lib/spectrum/outbox'
 import { chat, chatWithTools, MAX_HISTORY, wantsAnotherGoogle } from '@/lib/spectrum/dinghy'
 import { googleConnectedLine, isConnectRequest } from '@/lib/spectrum/connect-lines'
+import { connectName, isProviderConnectOnly } from '@/lib/spectrum/connect-intent'
 import { readFirstFinding } from '@/lib/spectrum/first-finding'
 import { runConnectResearch, RESEARCH_START_LINE } from '@/lib/spectrum/connect-research'
 import { START_CONNECT_REQUEST } from '@/lib/spectrum/start-link'
@@ -216,6 +217,18 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
                           : claimed.provider === 'oura' || claimed.provider === 'whoop'
                             ? `${claimed.provider === 'oura' ? 'oura' : 'whoop'} is connected — i can see your sleep, recovery and activity now ✓`
                           : googleConnectedLine(toolCtx, wantsAnotherGoogle(claimed.pendingRequest))
+                if (isProviderConnectOnly(claimed.provider, claimed.pendingRequest)) {
+                    // The OAuth callback completed the exact connect-only
+                    // request. Never replay it as another paid tool turn.
+                    const line = toolCtx?.tokens?.[claimed.provider]
+                        ? connectedLine
+                        : `Authorization finished, but I couldn't confirm the current ${connectName(claimed.provider)} connection. Ask me to check connections.`
+                    await space.send(toPlainText(line))
+                    await ackResume(claimed.id)
+                    await saveMessage(guid, 'assistant', line).catch(() => {})
+                    results.resumes++
+                    continue
+                }
                 // Daily allowance: the resumed request is paid model work like
                 // any reply. At the limit, confirm the connection (free), skip
                 // the model, send the one daily notice, and ack so the lease
