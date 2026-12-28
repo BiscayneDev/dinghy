@@ -35,9 +35,10 @@ import { classifyUserTurn } from './turn-class'
 import { selectDeliverable } from '@/lib/files/deliverable-contract'
 import { gateTools } from './tool-gating'
 import { capabilitiesFor, guestCapabilities, guestToolContext, liveInfoTools, loadImessageToolContext, toolsFor } from './imessage-tools'
+import { dailyFocus } from './daily-focus'
 import { reminderToolsFor } from './reminders'
 import { payboxSigningToolsFor } from '@/lib/tools/paybox-signing'
-import { EMPTY_MEMORY, loadMemoryContext, renderMemoryBlock, updateMemory } from './memory'
+import { EMPTY_MEMORY, loadMemoryContext, renderMemoryBlock, resolveUserId, updateMemory } from './memory'
 import { fileToolsFor, stripFileMarkers, type MadeFile } from '@/lib/files/tool'
 import { hostedHistoryLine, sendFileWithPreview } from '@/lib/files/send'
 import { actionToolsFor, githubActionToolsFor, cancelPendingActions, executePendingActionDetailed, hasPendingAction, takeLooseProposal, parseConfirmation, isRepeatedActionConfirmation, renderProposal, sendConfirmedReaction } from './actions'
@@ -59,7 +60,7 @@ import {
     GATE_WELCOME,
     type BetaRole,
 } from './beta-gate'
-import { earlierUserText, loadActiveRuns, steerNote } from './active-run'
+import { loadActiveRuns, steerNote, taskProgress } from './active-run'
 import { saveFileOrigin } from '@/lib/files/origin'
 import { decideTurnDeliverable } from './deliverable-turn'
 import { claimInboundDelivery, enqueueOutbox, markOutboxFailed, markOutboxSent, type OutboxKind } from './outbox'
@@ -90,6 +91,7 @@ import { toPlainText } from '@/lib/spectrum/plain-text'
 import { PrivateRouteUnavailable, routingFor } from './routing'
 
 export interface InboundSpace {
+    kind?: string
     /** Webhook SDK space objects carry the chat identifier as `id`. */
     id?: string
     /** Stream SDK space objects (src/spectrum/index.ts) carry it as `guid`. */
@@ -415,7 +417,7 @@ export async function handleSpectrumMessage(space: InboundSpace, message: Inboun
         if (!isNew) return
     }
 
-    await ensureIdentity(chatGuid, senderAddress(message.sender)).catch((err) =>
+    const boundUserId = await ensureIdentity(chatGuid, senderAddress(message.sender)).catch((err) =>
         logErr('identity ensure failed', err)
     )
 
@@ -488,6 +490,16 @@ export async function handleSpectrumMessage(space: InboundSpace, message: Inboun
         if (dockHandled) return
     }
 
+    // A progress check must not displace the conversation or look like a completed answer in history.
+    if (inbound?.kind === 'text') {
+        const target = message.content.type === 'reply' ? message.content.target?.id ?? null : undefined
+        const status = await taskProgress(chatGuid, text, message.id, target)
+        if (status) {
+            await sendText(space, chatGuid, 'reply', status)
+            return
+        }
+    }
+
     // Erasure is confirmed in a signed-in, same-origin flow, never by a
     // casual yes, a quoted message, a tapback, or an attachment.
     if (inbound?.kind==='text' && isEraseIntent(text)) {
@@ -512,6 +524,26 @@ export async function handleSpectrumMessage(space: InboundSpace, message: Inboun
             await sendText(space, chatGuid, 'error_notice', "I couldn't send a complete export. Nothing was deleted. Try again in a moment; large exports may need a separate download.")
         }
         return
+    }
+
+    if (message.content.type === 'text' && !text.includes('\n')) {
+        const direct = space.kind ? space.kind === 'direct' : /^(?:any|iMessage);-;[^;]+$/i.test(chatGuid)
+        const owner = direct && boundUserId ? boundUserId : null
+        const focus = await dailyFocus(chatGuid, owner, text)
+        if (focus) {
+            // A chat-only outbox retry could deliver private notes after a rebind.
+            // Gate the single attempt here so no async work separates the binding check and send.
+            try {
+                const body = toPlainText(focus)
+                await assertAccountActive(owner ?? undefined, chatGuid)
+                const current = !owner || await resolveUserId(chatGuid) === owner
+                await originalSend(current ? body : 'I couldn’t check your saved work in this chat. Try again in a moment.')
+            } catch {
+                // Transport acceptance may be unknown. Only a new user request can retry.
+                console.warn('Daily focus reply unavailable')
+            }
+            return
+        }
     }
 
     // Location updates cannot bypass the authenticated beta gate and rate limit.
@@ -999,7 +1031,8 @@ export async function handleSpectrumMessage(space: InboundSpace, message: Inboun
     // Steer while working: an earlier text from this chat may still be running in
     // its own invocation. Tell this turn so it answers only the new message.
     const activeRuns = await loadActiveRuns(chatGuid, message.id)
-    const steer = steerNote(activeRuns, earlierUserText(history, text))
+    // History has no provider message IDs. The preceding text may be an unrelated interruption.
+    const steer = steerNote(activeRuns, null)
     if (steer) interviewLine = interviewLine ? `${interviewLine} ${steer}` : steer
 
     const full: Message[] = [
@@ -1188,7 +1221,7 @@ export async function handleSpectrumMessage(space: InboundSpace, message: Inboun
         const tChatEnd = Date.now()
         clearTimeout(eyesTimer)
         const recentAfter = await loadHistory(chatGuid, 6).catch(() => [] as HistoryMessage[])
-        const threaded = activeRuns.length > 0 || shouldThread({ replyTo }, recentAfter, text)
+        const threaded = Boolean(activeRuns?.length) || shouldThread({ replyTo }, recentAfter, text)
         // A bare URL on the reply's last line goes out as its own rich-link
         // bubble so the preview card unfurls (articles, bookings, pages).
         // iMessage shows markdown as raw asterisks: send and store plain text.
