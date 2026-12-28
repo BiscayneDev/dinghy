@@ -278,6 +278,7 @@ export async function inboundFromV2Event(event: V2MessageReceivedEvent, deps: V2
     }
 
     const space = v2SpaceFor(spaceId, agentId, platform, deps)
+    space.kind = msg.space?.kind
     const message: InboundMessage = {
         id: msg.id,
         direction: 'inbound',

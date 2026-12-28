@@ -35,6 +35,7 @@ import { classifyUserTurn } from './turn-class'
 import { selectDeliverable } from '@/lib/files/deliverable-contract'
 import { gateTools } from './tool-gating'
 import { capabilitiesFor, guestCapabilities, guestToolContext, liveInfoTools, loadImessageToolContext, toolsFor } from './imessage-tools'
+import { dailyFocus } from './daily-focus'
 import { reminderToolsFor } from './reminders'
 import { payboxSigningToolsFor } from '@/lib/tools/paybox-signing'
 import { EMPTY_MEMORY, loadMemoryContext, renderMemoryBlock, updateMemory } from './memory'
@@ -90,6 +91,7 @@ import { toPlainText } from '@/lib/spectrum/plain-text'
 import { PrivateRouteUnavailable, routingFor } from './routing'
 
 export interface InboundSpace {
+    kind?: string
     /** Webhook SDK space objects carry the chat identifier as `id`. */
     id?: string
     /** Stream SDK space objects (src/spectrum/index.ts) carry it as `guid`. */
@@ -415,7 +417,7 @@ export async function handleSpectrumMessage(space: InboundSpace, message: Inboun
         if (!isNew) return
     }
 
-    await ensureIdentity(chatGuid, senderAddress(message.sender)).catch((err) =>
+    const boundUserId = await ensureIdentity(chatGuid, senderAddress(message.sender)).catch((err) =>
         logErr('identity ensure failed', err)
     )
 
@@ -512,6 +514,15 @@ export async function handleSpectrumMessage(space: InboundSpace, message: Inboun
             await sendText(space, chatGuid, 'error_notice', "I couldn't send a complete export. Nothing was deleted. Try again in a moment; large exports may need a separate download.")
         }
         return
+    }
+
+    if (message.content.type === 'text' && !text.includes('\n')) {
+        const direct = space.kind ? space.kind === 'direct' : /^(?:any|iMessage);-;[^;]+$/i.test(chatGuid)
+        const focus = await dailyFocus(chatGuid, direct && boundUserId ? boundUserId : null, text)
+        if (focus) {
+            await sendText(space, chatGuid, 'reply', focus)
+            return
+        }
     }
 
     // Location updates cannot bypass the authenticated beta gate and rate limit.
