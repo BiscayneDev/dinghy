@@ -17,6 +17,8 @@ function draftCheckIn(plans: Saved[], title: string): string {
     if (!matches.length) return 'Use the exact saved title. Try “pick up plan” with part of the name first.'
     if (matches.length > 1) return 'Several saved plans have that title. I can’t tell which one to draft from.'
     const plan = matches[0]
+    // At the cleanPlans/mergeChoices cap even a valid-looking choice may be incomplete.
+    if (plan.details.length >= 2000) return 'The saved notes may be cut off. Send me the full choices in a new message so I can help draft a check-in.'
     if (looksSecret(plan.title + ' ' + plan.details)) return 'I can’t safely draft from that plan.'
     const choices = new Map<string, string>()
     for (const line of plan.details.split('\n').map(clean)) {

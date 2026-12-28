@@ -214,3 +214,17 @@ it('holds incomplete, oversized or sensitive drafts without clipping choices', a
     data.dinghy_plans = [{ ...plan, details: 'Chose: Format: ' + 'guided demo '.repeat(60) }]
     expect(await ask(draft)).toContain('too much')
 })
+
+it('withholds a draft when the storage cap cuts a choice into a different plausible answer', async () => {
+    const choice = '\nChose: Venue: West Hall'
+    const note = 'Planning notes. '.repeat(130).slice(0, 2000 - choice.length)
+    const details = mergeChoices('', note + choice + ' Annex')
+    expect(details).toHaveLength(2000)
+    expect(details.endsWith(choice)).toBe(true)
+    data.dinghy_plans = [{ ...plan, details }]
+    const reply = await ask(draft)
+    expect(reply).toContain('cut off')
+    expect(reply).not.toMatch(/Draft only|West Hall/)
+    data.dinghy_plans = [{ ...plan, details: note.slice(1) + choice }]
+    expect(await ask(draft)).toContain('Venue: West Hall')
+})
