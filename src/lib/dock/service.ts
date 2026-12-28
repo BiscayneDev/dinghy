@@ -366,6 +366,13 @@ async function handleReply(
     }
 }
 
+function approvalErrorLine(decision: 'approve' | 'reject', res: Extract<DockResult<unknown>, { ok: false }>): string {
+    if (decision === 'approve' && res.githubOutcomeUnknown) {
+        return 'Approval recorded, but the GitHub outcome is unknown. Check the reviewed branch and PR in Dock before restaging. Do not approve again.'
+    }
+    return errorLine(res.kind)
+}
+
 async function decideApproval(
     deps: DockDeps,
     link: DockLinkRow,
@@ -424,7 +431,7 @@ async function decideApproval(
     } else {
         await deps.store.transitionApproval(approvalId, ['decision_queued'], { status: 'closed', resolved: true })
     }
-    await deps.send(chatGuid, errorLine(res.kind))
+    await deps.send(chatGuid, approvalErrorLine(decision, res))
 }
 
 function toView(a: DockApprovalRow): ApprovalView {
@@ -669,6 +676,6 @@ async function sendQueued(deps: DockDeps, row: DockQueueRow, now: number): Promi
     const remainPending = res.kind === 'changed' || res.kind === 'critic_blocked'
     await deps.store.transitionApproval(approvalId, ['decision_queued'], { status: remainPending ? 'pending' : 'closed', resolved: !remainPending })
     await failQueued(deps, row, 'failed', res.kind)
-    await deps.send(row.chat_guid, errorLine(res.kind))
+    await deps.send(row.chat_guid, approvalErrorLine(decision, res))
     return false
 }
