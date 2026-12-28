@@ -8,6 +8,8 @@ const owner = 'owner-a'
 const chat = 'v2;imessage;chat-a'
 const now = new Date('2026-03-09T00:30:00Z')
 const reads: string[] = []
+const queued = vi.fn<(...args: unknown[]) => Promise<null>>(async () => null)
+const accountCheck = vi.fn(async () => {})
 let binding: string | null
 let failure: string
 const plan = {
@@ -19,10 +21,10 @@ type Row = Record<string, unknown>
 const data: Record<string, Row[]> = {}
 
 vi.mock('@/spectrum/store', () => ({ ensureIdentity: async () => owner }))
-vi.mock('@/lib/data-portability/erasure-state', async load => ({ ...await load<object>(), assertAccountActive: async () => {} }))
+vi.mock('@/lib/data-portability/erasure-state', async load => ({ ...await load<object>(), assertAccountActive: () => accountCheck() }))
 vi.mock('@/lib/spectrum/beta-gate', () => ({ getBetaRole: async () => 'owner' }))
 vi.mock('@/lib/spectrum/waitlist-invites', async load => ({ ...await load<object>(), markWaitlistFirstInbound: async () => false }))
-vi.mock('@/lib/spectrum/outbox', () => ({ enqueueOutbox: async () => null, claimInboundDelivery: async () => true }))
+vi.mock('@/lib/spectrum/outbox', () => ({ enqueueOutbox: (...args: unknown[]) => queued(...args), claimInboundDelivery: async () => true }))
 vi.mock('@/lib/supabase/server', () => ({
     createServerClient: () => ({
         from(table: string) {
@@ -48,6 +50,8 @@ vi.mock('@/lib/supabase/server', () => ({
 }))
 
 beforeEach(() => {
+    queued.mockClear()
+    accountCheck.mockReset()
     binding = owner
     failure = ''
     reads.length = 0
@@ -124,4 +128,31 @@ it('keeps ordinary work and Dock commands on their established path', async () =
         expect(await dailyFocus(chat, owner, text)).toBeNull()
     }
     expect(reads).toEqual([])
+})
+
+it('does not replay private notes through the outbox after a failed direct send and rebind', async () => {
+    const send = vi.fn<(text: string) => Promise<never>>(async () => {
+        binding = 'replacement'
+        throw Error('unknown acceptance')
+    })
+    await handleSpectrumMessage({ id: chat, kind: 'direct', send }, {
+        id: 'focus-once', sender: { id: 'sender' }, content: { type: 'text', text: 'pick up plan Launch guide' },
+    })
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(send.mock.calls[0][0]).toContain('Draft first-run examples')
+    expect(queued).not.toHaveBeenCalled()
+})
+
+it('rechecks after the final account gate and withholds a stale snapshot', async () => {
+    accountCheck.mockResolvedValueOnce(undefined).mockImplementationOnce(async () => { binding = 'replacement' })
+    const reply = await ask('focus today')
+    expect(reply).not.toMatch(/demo|Launch guide|Travel/)
+    expect(queued).not.toHaveBeenCalled()
+})
+
+it('labels the reminder count as a lower bound when the list is truncated', async () => {
+    data.reminders = Array.from({ length: 52 }, () => due)
+    expect(await ask('focus today')).toContain('at least 48 more')
+    data.reminders = data.reminders.slice(0, 50)
+    expect(await ask('focus today')).toContain('Plus 47 more')
 })

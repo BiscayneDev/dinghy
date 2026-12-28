@@ -38,7 +38,7 @@ import { capabilitiesFor, guestCapabilities, guestToolContext, liveInfoTools, lo
 import { dailyFocus } from './daily-focus'
 import { reminderToolsFor } from './reminders'
 import { payboxSigningToolsFor } from '@/lib/tools/paybox-signing'
-import { EMPTY_MEMORY, loadMemoryContext, renderMemoryBlock, updateMemory } from './memory'
+import { EMPTY_MEMORY, loadMemoryContext, renderMemoryBlock, resolveUserId, updateMemory } from './memory'
 import { fileToolsFor, stripFileMarkers, type MadeFile } from '@/lib/files/tool'
 import { hostedHistoryLine, sendFileWithPreview } from '@/lib/files/send'
 import { actionToolsFor, githubActionToolsFor, cancelPendingActions, executePendingActionDetailed, hasPendingAction, takeLooseProposal, parseConfirmation, isRepeatedActionConfirmation, renderProposal, sendConfirmedReaction } from './actions'
@@ -518,9 +518,20 @@ export async function handleSpectrumMessage(space: InboundSpace, message: Inboun
 
     if (message.content.type === 'text' && !text.includes('\n')) {
         const direct = space.kind ? space.kind === 'direct' : /^(?:any|iMessage);-;[^;]+$/i.test(chatGuid)
-        const focus = await dailyFocus(chatGuid, direct && boundUserId ? boundUserId : null, text)
+        const owner = direct && boundUserId ? boundUserId : null
+        const focus = await dailyFocus(chatGuid, owner, text)
         if (focus) {
-            await sendText(space, chatGuid, 'reply', focus)
+            // A chat-only outbox retry could deliver private notes after a rebind.
+            // Gate the single attempt here so no async work separates the binding check and send.
+            try {
+                const body = toPlainText(focus)
+                await assertAccountActive(owner ?? undefined, chatGuid)
+                const current = !owner || await resolveUserId(chatGuid) === owner
+                await originalSend(current ? body : 'I couldn’t check your saved work in this chat. Try again in a moment.')
+            } catch {
+                // Transport acceptance may be unknown. Only a new user request can retry.
+                console.warn('Daily focus reply unavailable')
+            }
             return
         }
     }

@@ -46,7 +46,7 @@ async function readFocus(chat: string, owner: string, query: string | undefined,
     // Use the same records as reminder_list, with the bound owner as an additional filter.
     const [reminders, plans] = await Promise.all([
         db.from('reminders').select('message,fire_at').eq('chat_guid', chat).eq('user_id', owner)
-            .eq('fired', false).order('fire_at').limit(50),
+            .eq('fired', false).order('fire_at').limit(51),
         scope().or(`starts_on.eq.${day},and(starts_on.lt.${day},ends_on.gte.${day}),and(starts_on.is.null,ends_on.is.null,kind.eq.other)`)
             .order('starts_on', { ascending: false, nullsFirst: false }).order('updated_at', { ascending: false }).limit(6),
     ])
@@ -60,7 +60,7 @@ async function readFocus(chat: string, owner: string, query: string | undefined,
             const label = time < now ? 'Past due · ' : r === due[0] ? 'Next · ' : ''
             lines.push(`${label}${formatLocal(time, zone)} · ${looksSecret(r.message) ? 'Private reminder' : clip(clean(r.message), 90)}`)
         }
-        if (due.length > 3) lines.push(`Plus ${due.length - 3} more due.`)
+        if (due.length > 3) lines.push(`Plus ${due.length > 50 ? 'at least ' : ''}${due.length - 3} more due.`)
     }
     if (plans.error || !plans.data) lines.push('Saved plans unavailable.')
     else {
