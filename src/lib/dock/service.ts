@@ -393,18 +393,55 @@ async function decideApproval(
         await deps.send(chatGuid, 'That one is already being handled.')
         return
     }
-    const token = decryptTokenFromDb(link.token_ciphertext)
-    const res = await dockApi.decideApproval(link.dock_base_url, token, approvalId, decision, row.details_hash, deps.fetchImpl, feedback)
-    if (res.ok) {
-        await deps.store.transitionApproval(approvalId, ['decision_queued'], { status: decision === 'approve' ? 'approved' : 'rejected', decision, resolved: true })
-        const customSummary = typeof res.data.summary_text === 'string' && res.data.summary_text.trim() ? res.data.summary_text.trim().slice(0, 500) : null
-        await deps.send(
-            chatGuid,
-            customSummary ?? (decision === 'approve' ? `Approved. ${row.label} is going through.` : `Rejected. ${row.label} is cancelled.`)
-        )
-        return
+    await sendDecision(deps, link, row, decision, feedback)
+}
+
+const uncertainDecision = 'I couldn’t confirm that decision. Check Dock before responding again.'
+
+// Direct replies and queue replays must agree on what constitutes a confirmed decision.
+// The queue has no original link identity. This check covers the current attempt only.
+async function sendDecision(
+    deps: DockDeps,
+    link: DockLinkRow,
+    row: DockApprovalRow,
+    decision: 'approve' | 'reject',
+    feedback?: string,
+    queued?: DockQueueRow
+): Promise<boolean> {
+    const { id: approvalId, chat_guid: chatGuid } = row
+    const original = { ...link }
+    async function hold(close = true): Promise<false> {
+        if (close) await deps.store.transitionApproval(approvalId, ['decision_queued'], { status: 'closed', resolved: true })
+        if (queued) await failQueued(deps, queued, 'failed', 'unconfirmed')
+        await deps.send(chatGuid, uncertainDecision)
+        return false
     }
+
+    if (!await samePair(deps, original, chatGuid)) return hold()
+    const token = decryptTokenFromDb(original.token_ciphertext)
+    const res = await dockApi.decideApproval(original.dock_base_url, token, approvalId, decision, row.details_hash, deps.fetchImpl, feedback)
+    if (res.ok) {
+        const ack = res.data
+        const status = decision === 'approve' ? 'approved' : 'rejected'
+        if (res.status !== 200 || !ack || typeof ack !== 'object' || Array.isArray(ack)) return hold()
+        // Keep compatibility with the existing bare {status:"ok"} response. Never take an artifact or summary from it.
+        const legacy = ack.status === 'ok' && Object.keys(ack).length === 1
+        if (!legacy && (ack.status !== status || 'error' in ack || 'code' in ack || 'pending' in ack ||
+            'success' in ack || 'ok' in ack || 'accepted' in ack ||
+            ('decision' in ack && ack.decision !== decision) ||
+            ('approval_id' in ack && ack.approval_id !== approvalId))) return hold()
+
+        const moved = await deps.store.transitionApproval(approvalId, ['decision_queued'], { status, decision, resolved: true })
+        if (!moved) return hold(false)
+        if (queued) await deps.store.updateQueueRow(queued.id, { status: 'sent', sent_at: new Date(nowOf(deps)).toISOString(), locked_until: null })
+        const summary = typeof ack.summary_text === 'string' && ack.summary_text.trim().slice(0, 500)
+        const receipt = summary || (decision === 'approve' ? `Approved. ${row.label} is going through.` : `Rejected. ${row.label} is cancelled.`)
+        await deps.send(chatGuid, await samePair(deps, original, chatGuid) ? receipt : uncertainDecision)
+        return true
+    }
+    if (!await samePair(deps, original, chatGuid)) return hold()
     if (res.kind === 'unreachable') {
+        if (queued) return retryLater(deps, queued, nowOf(deps), 'unreachable')
         // Queued with the details the user approved. The drain re-checks expiry and details before sending.
         await deps.store.enqueue({
             chat_guid: chatGuid,
@@ -418,9 +455,9 @@ async function decideApproval(
             expires_at: row.expires_at,
         })
         await deps.send(chatGuid, unreachableLine(link.chief_name))
-        return
+        return false
     }
-    if (res.kind === 'expired') {
+    if (res.kind === 'expired' && !queued) {
         await deps.store.transitionApproval(approvalId, ['decision_queued'], { status: 'expired', resolved: true })
     } else if (res.kind === 'changed') {
         await deps.store.transitionApproval(approvalId, ['decision_queued'], { status: 'pending' })
@@ -431,7 +468,9 @@ async function decideApproval(
     } else {
         await deps.store.transitionApproval(approvalId, ['decision_queued'], { status: 'closed', resolved: true })
     }
+    if (queued) await failQueued(deps, queued, 'failed', res.kind)
     await deps.send(chatGuid, approvalErrorLine(decision, res))
+    return false
 }
 
 function toView(a: DockApprovalRow): ApprovalView {
@@ -622,9 +661,8 @@ async function sendQueued(deps: DockDeps, row: DockQueueRow, now: number): Promi
         await failQueued(deps, row, 'dropped', 'unlinked')
         return false
     }
-    const token = decryptTokenFromDb(link.token_ciphertext)
-
     if (row.kind === 'run') {
+        const token = decryptTokenFromDb(link.token_ciphertext)
         const p = row.payload as { agent: string; message: string; client_message_id: string }
         const res = await dockApi.submitRun(link.dock_base_url, token, null, p.message, p.client_message_id, deps.fetchImpl)
         if (res.ok) {
@@ -640,11 +678,16 @@ async function sendQueued(deps: DockDeps, row: DockQueueRow, now: number): Promi
 
     // approval_decision: the approval must still be waiting for this decision, unexpired, same details.
     const approvalId = String(row.payload.approval_id)
-    const decision = row.payload.decision as 'approve' | 'reject'
+    const decision = row.payload.decision
     const expectedHash = String(row.payload.expected_details_hash)
     const queuedFeedback = typeof row.payload.feedback === 'string' && row.payload.feedback.trim() ? row.payload.feedback.trim() : undefined
     const approval = await deps.store.getApproval(approvalId)
-    const check = replayCheck(approval ? toView(approval) : null, expectedHash, now)
+    if (!approval || approval.chat_guid !== row.chat_guid || (decision !== 'approve' && decision !== 'reject') || approval.decision !== decision) {
+        await failQueued(deps, row, 'dropped', 'unconfirmed')
+        await deps.send(row.chat_guid, uncertainDecision)
+        return false
+    }
+    const check = replayCheck(toView(approval), expectedHash, now)
     if (check !== 'send') {
         if (check === 'expired') {
             await deps.store.transitionApproval(approvalId, ['decision_queued'], { status: 'expired', resolved: true })
@@ -657,25 +700,5 @@ async function sendQueued(deps: DockDeps, row: DockQueueRow, now: number): Promi
         await failQueued(deps, row, 'dropped', check)
         return false
     }
-    const res = await dockApi.decideApproval(link.dock_base_url, token, approvalId, decision, expectedHash, deps.fetchImpl, queuedFeedback)
-    if (res.ok) {
-        await deps.store.transitionApproval(approvalId, ['decision_queued'], {
-            status: decision === 'approve' ? 'approved' : 'rejected',
-            decision,
-            resolved: true,
-        })
-        await deps.store.updateQueueRow(row.id, { status: 'sent', sent_at: new Date(now).toISOString(), locked_until: null })
-        const customSummary = typeof res.data.summary_text === 'string' && res.data.summary_text.trim() ? res.data.summary_text.trim().slice(0, 500) : null
-        await deps.send(
-            row.chat_guid,
-            customSummary ?? (decision === 'approve' ? `Approved. ${approval?.label ?? 'It'} is going through.` : `Rejected. ${approval?.label ?? 'It'} is cancelled.`)
-        )
-        return true
-    }
-    if (res.kind === 'unreachable') return retryLater(deps, row, now, 'unreachable')
-    const remainPending = res.kind === 'changed' || res.kind === 'critic_blocked'
-    await deps.store.transitionApproval(approvalId, ['decision_queued'], { status: remainPending ? 'pending' : 'closed', resolved: !remainPending })
-    await failQueued(deps, row, 'failed', res.kind)
-    await deps.send(row.chat_guid, approvalErrorLine(decision, res))
-    return false
+    return sendDecision(deps, link, approval, decision, queuedFeedback, row)
 }

@@ -670,3 +670,96 @@ describe('direct Dock Work links', () => {
         expect(s.mem.queue[0].status).toBe('sent')
     })
 })
+
+describe.each(['direct', 'queued'])('%s Dock decision acknowledgments', mode => {
+    async function decide(route: Route, reply = 'yes', swap?: (s: ReturnType<typeof setup>) => void) {
+        const s = setup({ [DECIDE]: () => 'unreachable' })
+        const link = await pairA(s)
+        await applyDockEvent(s.deps, approvalEvent(s, link.link_ref, { label: 'Private patch' }))
+        const respond: Route = (...args) => {
+            swap?.(s)
+            return route(...args)
+        }
+        if (mode === 'direct') s.routes[DECIDE] = respond
+        await handleDockInbound(s.deps, 'chatA', reply)
+        if (mode === 'queued') {
+            s.routes[DECIDE] = respond
+            await drainDockQueue(s.deps)
+        }
+        return s
+    }
+
+    it.each([
+        [202, { status: 'approved' }], [200, {}], [200, []], [200, { status: 'pending' }],
+        [200, { status: 'rejected' }], [200, { status: 'approved', error: 'no' }],
+        [200, { status: 'approved', decision: 'reject' }], [200, { status: 'approved', approval_id: 'foreign' }],
+        [200, { status: 'approved', success: false }], [200, { status: 'ok', summary_text: 'Private patch' }],
+    ] as const)('holds ambiguous HTTP %i %j without a second POST', async (status, json) => {
+        const s = await decide(() => ({ status, json }))
+        expect(s.sent.at(-1)?.text).toContain('Check Dock')
+        expect(s.sent.at(-1)?.text).not.toContain('Private patch')
+        expect(s.mem.approvals.get('ap1')?.status).toBe('closed')
+        if (mode === 'queued') expect(s.mem.queue[0]?.status).toBe('failed')
+        await drainDockQueue(s.deps)
+        await handleDockInbound(s.deps, 'chatA', 'yes')
+        expect(callsTo(s, '/api/connector/approvals/')).toHaveLength(mode === 'direct' ? 1 : 2)
+    })
+
+    it('never turns an approval ACK into a rejection receipt', async () => {
+        const s = await decide(() => ({ status: 200, json: { status: 'approved' } }), 'no')
+        expect(s.mem.approvals.get('ap1')?.status).toBe('closed')
+        expect(s.sent.at(-1)?.text).toContain('Check Dock')
+    })
+
+    it.each(['link_ref', 'user_id', 'workspace_ref', 'token_ciphertext', 'dock_base_url', 'status', 'read failure'])(
+        'withholds the old workspace result after a mid-request change to %s', async field => {
+            const s = await decide(() => ({ status: 200, json: { status: 'approved', summary_text: 'Private PR #17' } }), 'yes', state => {
+                if (field === 'read failure') state.deps.store.getLinkByChat = async () => { throw Error('read failed') }
+                else Object.assign(state.mem.links.get('chatA')!, { [field]: field === 'status' ? 'unlinked' : 'replacement' })
+            })
+            expect(s.sent.at(-1)?.text).toContain('Check Dock')
+            expect(s.sent.at(-1)?.text).not.toMatch(/Private|#17|Approved/)
+            expect(s.mem.queue.filter(row => row.status === 'queued')).toHaveLength(0)
+        })
+
+    it('does not schedule a lost response for a replacement pairing', async () => {
+        const s = await decide(() => 'unreachable', 'yes', state => { state.mem.links.get('chatA')!.link_ref = 'replacement' })
+        expect(s.sent.at(-1)?.text).toContain('Check Dock')
+        expect(s.mem.queue.filter(row => row.status === 'queued')).toHaveLength(0)
+    })
+
+    it('keeps a verified draft receipt on the same connection', async () => {
+        const s = await decide(() => ({ status: 200, json: { status: 'approved', summary_text: 'Draft PR #17 opened' } }))
+        expect(s.sent.at(-1)?.text).toBe('Draft PR #17 opened')
+        expect(s.mem.approvals.get('ap1')?.status).toBe('approved')
+    })
+})
+
+describe('Dock approval dispatch scope', () => {
+    it('stops a direct approval if the pairing changes during the claim', async () => {
+        const s = setup()
+        const link = await pairA(s)
+        await applyDockEvent(s.deps, approvalEvent(s, link.link_ref))
+        const transition = s.deps.store.transitionApproval
+        s.deps.store.transitionApproval = async (...args) => {
+            const moved = await transition(...args)
+            if (args[2].status === 'decision_queued') s.mem.links.get('chatA')!.link_ref = 'new'
+            return moved
+        }
+        await handleDockInbound(s.deps, 'chatA', 'yes')
+        expect(callsTo(s, '/api/connector/approvals/')).toHaveLength(0)
+        expect(s.sent.at(-1)?.text).toContain('Check Dock')
+    })
+
+    it.each([{ chat_guid: 'chatB' }, { decision: 'reject' }])('does not replay a mismatched approval %j', async change => {
+        const s = setup({ [DECIDE]: () => 'unreachable' })
+        const link = await pairA(s)
+        await applyDockEvent(s.deps, approvalEvent(s, link.link_ref))
+        await handleDockInbound(s.deps, 'chatA', 'yes')
+        Object.assign(s.mem.approvals.get('ap1')!, change)
+        await drainDockQueue(s.deps)
+        expect(callsTo(s, '/api/connector/approvals/')).toHaveLength(1)
+        expect(s.mem.queue[0].status).toBe('dropped')
+        expect(s.mem.approvals.get('ap1')).toMatchObject(change)
+    })
+})
