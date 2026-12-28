@@ -110,7 +110,7 @@ export function matchPlan(next: Plan, existing: PlanRow[]): PlanRow | null {
     return null
 }
 
-const CHOSE = /^\s*Chose:\s*([^:\n]{1,60}):/i
+export const CHOSE = /^\s*Chose:\s*([^:\n]{1,60}):/i
 const slotOf = (l: string) => CHOSE.exec(l)?.[1].trim().toLowerCase()
 /** "Chose: <slot>: <venue>" lines record decisions the user made. An update that rewrites details must not drop a decision it does not mention; a newer line for the same slot wins; a withdrawn slot (clear) is removed from both sides and stays removed. */
 export function mergeChoices(prev: string, next: string, clear: string[] = []): string {

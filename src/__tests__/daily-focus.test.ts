@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { handleSpectrumMessage } from '@/lib/spectrum/handler'
 import { inboundFromV2Event } from '@/lib/photon-v2/adapter'
+import { mergeChoices } from '@/lib/spectrum/plans'
 import { dailyFocus } from '@/lib/spectrum/daily-focus'
 import { withReplyContext } from '@/lib/spectrum/tapbacks'
 
@@ -155,4 +156,75 @@ it('labels the reminder count as a lower bound when the list is truncated', asyn
     expect(await ask('focus today')).toContain('at least 48 more')
     data.reminders = data.reminders.slice(0, 50)
     expect(await ask('focus today')).toContain('Plus 47 more')
+})
+
+const draft = 'draft check-in for plan Launch guide'
+
+it('drafts from the latest saved decisions after interruption without copying notes or sending a follow-up', async () => {
+    expect(await ask('pick up plan Launch guide')).toContain(draft)
+    await ask('focus today')
+    vi.advanceTimersByTime(86400000)
+    const details = mergeChoices(plan.details, 'Private budget notes\nChose: Audience: operators\nChose: Format: walkthrough')
+    data.dinghy_plans[0] = { ...plan, details }
+    const reply = await ask('Draft check-in for plan LAUNCH guide')
+    expect(reply).toContain('Draft only')
+    expect(reply).toContain('Launch guide')
+    expect(reply).toContain('Audience: operators')
+    expect(reply).toContain('Format: walkthrough')
+    expect(reply).toContain('next step')
+    expect(reply).not.toMatch(/founders|budget|examples/)
+    data.dinghy_plans[0] = { ...plan, details: mergeChoices(details, '', ['audience']) }
+    const revised = await ask(draft)
+    expect(revised).toContain('Format: walkthrough')
+    expect(revised).not.toMatch(/Audience|operators/)
+    expect(queued).not.toHaveBeenCalled()
+})
+
+it('requires a unique exact title and never guesses between conflicting decisions', async () => {
+    expect(await ask('draft check-in for plan Launch')).toContain('exact')
+    data.dinghy_plans.push({ ...plan, details: 'password token' })
+    expect(await ask(draft)).not.toMatch(/Draft only|founders|password/)
+    data.dinghy_plans = [{ ...plan, details: plan.details + '\nChose: audience: delegates' }]
+    expect(await ask(draft)).toContain('conflicting')
+    data.dinghy_plans = [{ ...plan, details: 'No choices left' }]
+    expect(await ask(draft)).toContain('no saved choices')
+})
+
+it('keeps check-ins private and recovers with a fresh read', async () => {
+    expect(await ask(draft, 'group')).toContain('personal chat')
+    expect(reads).toEqual([])
+    data.dinghy_plans = [{ ...plan, chat_guid: 'other' }, { ...plan, user_id: 'other' },
+        { ...plan, source: 'email' }, { ...plan, deleted_at: 'yesterday' }]
+    expect(await ask(draft)).not.toMatch(/Draft only|founders/)
+    data.dinghy_plans.push(plan)
+    failure = 'dinghy_plans'
+    expect(await ask(draft)).toContain('couldn’t check')
+    failure = ''
+    expect(await ask(draft)).toContain('founders')
+    accountCheck.mockResolvedValueOnce(undefined).mockImplementationOnce(async () => { binding = 'replacement' })
+    expect(await ask(draft)).not.toMatch(/Draft only|founders/)
+    expect(queued).not.toHaveBeenCalled()
+})
+
+it('holds incomplete, oversized or sensitive drafts without clipping choices', async () => {
+    expect(await ask('draft check-in for plan')).toContain('exact')
+    expect(await ask('draft check-in for plan Confidential')).not.toMatch(/Draft only|password/)
+    data.dinghy_plans = [{ ...plan, details: plan.details + '\nChose: Format' }]
+    expect(await ask(draft)).toContain('incomplete')
+    data.dinghy_plans = [{ ...plan, details: 'Chose: Format: ' + 'guided demo '.repeat(60) }]
+    expect(await ask(draft)).toContain('too much')
+})
+
+it('withholds a draft when the storage cap cuts a choice into a different plausible answer', async () => {
+    const choice = '\nChose: Venue: West Hall'
+    const note = 'Planning notes. '.repeat(130).slice(0, 2000 - choice.length)
+    const details = mergeChoices('', note + choice + ' Annex')
+    expect(details).toHaveLength(2000)
+    expect(details.endsWith(choice)).toBe(true)
+    data.dinghy_plans = [{ ...plan, details }]
+    const reply = await ask(draft)
+    expect(reply).toContain('cut off')
+    expect(reply).not.toMatch(/Draft only|West Hall/)
+    data.dinghy_plans = [{ ...plan, details: note.slice(1) + choice }]
+    expect(await ask(draft)).toContain('Venue: West Hall')
 })
