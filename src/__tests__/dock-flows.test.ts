@@ -220,6 +220,41 @@ describe('Dock -> Dinghy approval requests and replies', () => {
         expect(s.mem.approvals.get('ap1')?.status).toBe('expired')
     })
 
+    it.each(['direct', 'queued'])('closes a %s approval without retry when GitHub cannot confirm the draft', async mode => {
+        const unknown = () => ({ status: 409, json: { code: 'github_outcome_unknown', error: 'private server details' } })
+        const s = setup({ [DECIDE]: mode === 'queued' ? () => 'unreachable' : unknown })
+        const link = await pairA(s)
+        await applyDockEvent(s.deps, approvalEvent(s, link.link_ref))
+        await handleDockInbound(s.deps, 'chatA', 'yes')
+        if (mode === 'queued') {
+            s.routes[DECIDE] = unknown
+            await drainDockQueue(s.deps)
+            expect(s.mem.queue[0]).toMatchObject({ status: 'failed', last_error: 'conflict' })
+        }
+        expect(s.sent.at(-1)?.text).toBe(
+            'Approval recorded, but the GitHub outcome is unknown. Check the reviewed branch and PR in Dock before restaging. Do not approve again.'
+        )
+        expect(s.mem.approvals.get('ap1')?.status).toBe('closed')
+        await drainDockQueue(s.deps)
+        await handleDockInbound(s.deps, 'chatA', 'yes')
+        expect(callsTo(s, '/api/connector/approvals/ap1/decision')).toHaveLength(mode === 'queued' ? 2 : 1)
+    })
+
+    it.each([
+        ['yes', 409, { error: 'github_outcome_unknown' }, 'closed', 'already decided'],
+        ['yes', 409, { code: 'github_outcome_unknown_extra' }, 'closed', 'already decided'],
+        ['no', 409, { code: 'github_outcome_unknown' }, 'closed', 'already decided'],
+        ['yes', 422, { code: 'github_outcome_unknown' }, 'pending', 'approval changed'],
+        ['yes', 409, { error: 'unresolved_critic_p0' }, 'pending', 'open blockers'],
+    ] as const)('preserves other approval replies for %s %i %j', async (reply, status, json, state, line) => {
+        const s = setup({ [DECIDE]: () => ({ status, json }) })
+        const link = await pairA(s)
+        await applyDockEvent(s.deps, approvalEvent(s, link.link_ref))
+        await handleDockInbound(s.deps, 'chatA', reply)
+        expect(s.sent.at(-1)?.text).toContain(line)
+        expect(s.mem.approvals.get('ap1')?.status).toBe(state)
+    })
+
     it('when Dock is unreachable the decision is queued and sent once on replay', async () => {
         const s = setup({ [DECIDE]: () => 'unreachable' })
         const link = await pairA(s)

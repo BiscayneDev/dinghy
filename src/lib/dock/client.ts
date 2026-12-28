@@ -13,7 +13,7 @@
 
 export type DockFailure = 'unreachable' | 'unauthorized' | 'not_found' | 'conflict' | 'critic_blocked' | 'expired' | 'changed' | 'rejected'
 
-export type DockResult<T> = { ok: true; data: T; status?: number } | { ok: false; kind: DockFailure; status?: number; code?: string }
+export type DockResult<T> = { ok: true; data: T; status?: number } | { ok: false; kind: DockFailure; status?: number; code?: string; githubOutcomeUnknown?: true }
 
 const TIMEOUT_MS = 10_000
 const DOCK_AGENT_KEY = /^[a-z0-9_-]{1,64}$/
@@ -53,6 +53,10 @@ export async function dockRequest<T>(
             const errBody = (await res.json().catch(() => null)) as Record<string, unknown> | null
             const code = typeof errBody?.error === 'string' ? errBody.error : undefined
             const kind: DockFailure = res.status === 409 && code === 'unresolved_critic_p0' ? 'critic_blocked' : mapStatus(res.status)
+            // Keep the conflict terminal. Only the structured code carries GitHub outcome evidence.
+            if (kind === 'conflict' && errBody?.code === 'github_outcome_unknown') {
+                return { ok: false, kind, status: res.status, githubOutcomeUnknown: true }
+            }
             return { ok: false, kind, status: res.status, ...(code ? { code } : {}) }
         }
         const data = (await res.json().catch(() => ({}))) as T
