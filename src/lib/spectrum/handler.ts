@@ -59,7 +59,7 @@ import {
     GATE_WELCOME,
     type BetaRole,
 } from './beta-gate'
-import { earlierUserText, loadActiveRuns, steerNote } from './active-run'
+import { loadActiveRuns, steerNote, taskProgress } from './active-run'
 import { saveFileOrigin } from '@/lib/files/origin'
 import { decideTurnDeliverable } from './deliverable-turn'
 import { claimInboundDelivery, enqueueOutbox, markOutboxFailed, markOutboxSent, type OutboxKind } from './outbox'
@@ -486,6 +486,16 @@ export async function handleSpectrumMessage(space: InboundSpace, message: Inboun
             return false
         })
         if (dockHandled) return
+    }
+
+    // A progress check must not displace the conversation or look like a completed answer in history.
+    if (inbound?.kind === 'text') {
+        const target = message.content.type === 'reply' ? message.content.target?.id ?? null : undefined
+        const status = await taskProgress(chatGuid, text, message.id, target)
+        if (status) {
+            await sendText(space, chatGuid, 'reply', status)
+            return
+        }
     }
 
     // Erasure is confirmed in a signed-in, same-origin flow, never by a
@@ -999,7 +1009,8 @@ export async function handleSpectrumMessage(space: InboundSpace, message: Inboun
     // Steer while working: an earlier text from this chat may still be running in
     // its own invocation. Tell this turn so it answers only the new message.
     const activeRuns = await loadActiveRuns(chatGuid, message.id)
-    const steer = steerNote(activeRuns, earlierUserText(history, text))
+    // History has no provider message IDs. The preceding text may be an unrelated interruption.
+    const steer = steerNote(activeRuns, null)
     if (steer) interviewLine = interviewLine ? `${interviewLine} ${steer}` : steer
 
     const full: Message[] = [
@@ -1188,7 +1199,7 @@ export async function handleSpectrumMessage(space: InboundSpace, message: Inboun
         const tChatEnd = Date.now()
         clearTimeout(eyesTimer)
         const recentAfter = await loadHistory(chatGuid, 6).catch(() => [] as HistoryMessage[])
-        const threaded = activeRuns.length > 0 || shouldThread({ replyTo }, recentAfter, text)
+        const threaded = Boolean(activeRuns?.length) || shouldThread({ replyTo }, recentAfter, text)
         // A bare URL on the reply's last line goes out as its own rich-link
         // bubble so the preview card unfurls (articles, bookings, pages).
         // iMessage shows markdown as raw asterisks: send and store plain text.
