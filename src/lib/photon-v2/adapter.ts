@@ -79,6 +79,7 @@ function contactToVCard(c: Record<string, unknown>): Buffer {
 export interface V2AdapterDeps {
     cfg?: PhotonV2Config
     /** Test hook: capture sends instead of hitting the API. */
+    readParent?: typeof getMessage
     capture?: (call: { method: string; args: Record<string, unknown> }) => void
 }
 
@@ -252,15 +253,19 @@ export async function inboundFromV2Event(event: V2MessageReceivedEvent, deps: V2
         if (msg.parentMessageId) {
             // Threaded reply: legacy shape unwraps target text for context.
             let targetText = ''
+            let direction = 'outbound'
             try {
-                if (deps.capture) throw new Error('capture mode')
-                const parent = await getMessage(cfg, msg.parentMessageId)
-                targetText = parent.content?.type === 'text' ? parent.content.text ?? '' : ''
+                if (deps.capture && !deps.readParent) throw new Error('capture mode')
+                const parent = await (deps.readParent ?? getMessage)(cfg, msg.parentMessageId)
+                if (parent.id === msg.parentMessageId && parent.space?.id === spaceId) {
+                    targetText = parent.content?.type === 'text' ? parent.content.text ?? '' : ''
+                    if (msg.sentBy?.id && parent.sentBy?.id === msg.sentBy.id && parent.sentBy.kind === 'human') direction = 'inbound'
+                }
             } catch { /* context is best-effort */ }
             content = {
                 type: 'reply',
                 content: { type: 'text', text: c.text },
-                target: { id: msg.parentMessageId, direction: 'outbound', content: targetText ? { type: 'text', text: targetText } : undefined },
+                target: { id: msg.parentMessageId, direction, content: targetText ? { type: 'text', text: targetText } : undefined },
             }
         } else {
             content = { type: 'text', text: c.text }

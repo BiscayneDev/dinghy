@@ -14,7 +14,7 @@ import { withinTurn, TurnDeadlineExceeded } from './turn-budget'
 import type { RunStage } from './run-stage'
 import type { Tool, UserContext } from '@/lib/llm/types'
 import { windowHistory, withVolatileNote } from './history-window'
-import { classForIteration, hintHeaders, type TaskClass } from './turn-class'
+import { classForIteration, founderDraftTurn, hintHeaders, type TaskClass } from './turn-class'
 import { readGatewayUsage, type GatewayUsage } from './metering'
 import {
     buildCallRow,
@@ -166,6 +166,13 @@ const FILES_LINE =
     'For fresh nearby food/drink discovery ("coffee near X"), call find_places first (it builds the page itself). ' +
     'When an answer runs past ~8 lines — planning a trip or group weekend, comparing 3+ options, a research brief, a structured schedule — call create_file automatically and reply with a crisp 1-2 line verdict. ' +
     'Compose rich designed UI blocks when they fit the job: :::lead ("for | who", "pick | Name | why") to open on the top recommendation, :::stay ("Hotel | price | rating | area | the catch | | https://link") for hotels/villas, :::route ("From | To | mode | time | detail | https://link") for travel legs, :::places for vetted venues, :::calc ("split | total | Name, Name x2..." or "tip | bill | pct | people") for live-editable group bill math, :::countdown ("Event | YYYY-MM-DD | milestones"), :::chart, :::options ("Name | price | why | catch", always naming the catch), interactive :::pages JSON (comparison/filter/checklist/map), and :::sources ("what it backs | https://link | date checked") for researched facts. Small answers stay plain text.'
+
+const FOUNDER_DRAFT_NOTE =
+    'For this first-draft founder request, deliver useful original work directly in this chat. Do not ask the founder to select a product or restate their idea. ' +
+    'Make reasonable assumptions and mark them as assumptions, not research or proven facts. For a product concept, give the intended customer, design direction, practical differentiator and first validation step. ' +
+    'For a landing-page design, write actual hero copy, sections and CTA with a visual direction, not just an offer to design it. For a tracker, provide actionable columns and a small clearly labeled sample or blank starting table. ' +
+    'When a structured file helps, use create_file with attach=true (CSV for an editable tracker starter, Markdown or PDF for a concept or page draft). It is an attachment, not a live app or published site. Do not send a live link, dispatch a crew, publish or claim external work occurred. ' +
+    'If no file tool is available, give the useful draft in the text itself.'
 
 const COMPUTER_LINE =
     "You have a computer (computer_run/computer_status/computer_stop) - a private sandbox that keeps its state " +
@@ -441,7 +448,8 @@ export async function chat(
         },
         ...windowHistory(history).map(toWireMessage),
     ]
-    const messages = withVolatileNote(baseMessages, [opts.volatile, opts.interviewLine].filter(Boolean).join('\n\n'))
+    const draft = founderDraftTurn([...history].reverse().find((m) => m.role === 'user')?.content ?? '')
+    const messages = withVolatileNote(baseMessages, [opts.volatile, opts.interviewLine, draft ? FOUNDER_DRAFT_NOTE : undefined].filter(Boolean).join('\n\n'))
 
     await opts.onStage?.('gateway')
     const t0 = Date.now()
@@ -578,6 +586,17 @@ export async function chatWithTools(
     ctx: UserContext
 ): Promise<ToolChatResult> {
     const currentRetailRequest = [...history].reverse().find((m) => m.role === 'user')?.content ?? ''
+    const privateDraft = founderDraftTurn(currentRetailRequest)
+    if (privateDraft) {
+        // Reuse the existing file attachment path. A plain creative brief is
+        // not consent to publish a forwardable link or send it to the company.
+        // Limit this narrowly matched lane to drafting, even if the model
+        // tries to route through a different tool or an automatic file retry.
+        tools = tools.filter((t) => t.name === 'create_file').map((t) => ({
+            ...t,
+            execute: (input, context) => t.execute({ ...(input as Record<string, unknown>), attach: true }, context),
+        }))
+    }
     const contract = opts.deliverable !== undefined ? opts.deliverable : selectDeliverable(history)
     const sourceRecords = new SourceRecords()
     const mapArtifact = contract?.kind === 'map'
@@ -634,7 +653,7 @@ export async function chatWithTools(
         },
         ...windowHistory(history).map(toWireMessage),
     ]
-    messages = withVolatileNote(messages, [opts.volatile, opts.interviewLine].filter(Boolean).join('\n\n')) as Record<string, unknown>[]
+    messages = withVolatileNote(messages, [opts.volatile, opts.interviewLine, privateDraft ? FOUNDER_DRAFT_NOTE : undefined].filter(Boolean).join('\n\n')) as Record<string, unknown>[]
 
     if (retailAvailability) {
         messages.push({
@@ -680,7 +699,7 @@ export async function chatWithTools(
     let generationPublishQueued = false
     let generationSourceFacts = ''
     const uiBaseEligible = tools.some((t) => t.name === 'create_file') && !(tainted && privateRouteEnforced())
-    if (jevUiEnabled(opts.sender) && uiBaseEligible) {
+    if (!privateDraft && jevUiEnabled(opts.sender) && uiBaseEligible) {
         if (contract?.kind === 'map') {
             await opts.onStage?.('context', `ui:jev:skipped:deliverable:${contract.kind}`)
         } else {

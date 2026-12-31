@@ -12,7 +12,8 @@ import { runStageRecorder } from './run-stage'
 import { classifyComplaint, createSignalCollector, feedbackLoopEnabled } from '@/lib/feedback/flags'
 import { parseLessonCommand, runLessonCommand } from '@/lib/feedback/commands'
 import { loadLessonsBlock, recordFlags } from '@/lib/feedback/store'
-import { handleDockInbound } from '@/lib/dock/service'
+import { handleDockInbound, tinkerOfferReceipt, DEFAULT_DOCK_BASE_URL, type DockDraftInbound } from '@/lib/dock/service'
+import { explicitTinkerDraft, isTinkerDraftBrief } from '@/lib/dock/parse'
 import { dockDepsWithSend } from '@/lib/dock/runtime'
 import { dockToolsFor, loadLinkedDockForChat } from '@/lib/dock/tool'
 
@@ -543,18 +544,79 @@ export async function handleSpectrumMessage(space: InboundSpace, message: Inboun
         }
     }
 
-    // Dock connector: pair/unlink, @<chief> routing, and yes/no on Dock approvals. Chats with no Dock
-    // link fall through to the normal path below. A failure here also falls through, never drops a message.
+    // New draft handoffs use only authenticated, original, direct text.
+    // Preserve a scoped opaque receipt for an original owner message, not its plaintext,
+    // so a native reply to it can be an explicit share even across serverless invocations.
+    let dockDraftOfferCurrent: (() => Promise<boolean>) | undefined
     if (text) {
-        const dockHandled = await handleDockInbound(
-            dockDepsWithSend((c, t) => sendText(space, c, 'reply', t).then(() => undefined)),
-            chatGuid,
-            text
-        ).catch((err) => {
+        const draftDeps = dockDepsWithSend((c, t) => sendText(space, c, 'reply', t).then(() => undefined))
+        const direct = space.kind ? space.kind === 'direct' : /^(?:any|iMessage);-;[^;]+$/i.test(chatGuid)
+        const sender = senderAddress(message.sender)
+        const current = async (linkedUserId?: string | null) => {
+            if (!direct || !sender || boundUserId === undefined ||
+                (linkedUserId != null && linkedUserId !== boundUserId)) return false
+            const legacy = /^(?:any|iMessage);-;([^;]+)$/i.exec(chatGuid)
+            if (legacy && legacy[1].toLowerCase() !== (message.sender?.handle ?? sender).toLowerCase()) return false
+            await assertAccountActive(boundUserId ?? undefined, chatGuid)
+            const { data, error } = await createServerClient().from('spectrum_identities')
+                .select('user_id, handle').eq('chat_guid', chatGuid).maybeSingle()
+            return !error && Boolean(data) && (data?.user_id ?? null) === boundUserId && data?.handle === sender
+        }
+        const draftInbound: DockDraftInbound | undefined = message.content.type === 'text'
+            && direct ? { messageId: message.id, current, send: originalSend } : undefined
+        const quoteCommand = message.content.type === 'reply' && /^(?:Dock|Open in Dock)[.!]?$/i.test(text)
+        let link = null
+        try {
+            if ((draftInbound && isTinkerDraftBrief(text)) || quoteCommand || text.includes('@') || /^In Dock[, :] +/i.test(text)) {
+                link = await draftDeps.store.getLinkByChat(chatGuid)
+            }
+            if (link && link.dock_base_url === DEFAULT_DOCK_BASE_URL && draftDeps.baseUrl === DEFAULT_DOCK_BASE_URL
+                && draftInbound && message.id && isTinkerDraftBrief(text) && !explicitTinkerDraft(text, link.chief_name)
+                && await current(link.user_id)) {
+                // This separate receipt claims only the offer; no Dock network action occurs.
+                if (await claimInboundDelivery(tinkerOfferReceipt(link, message.id!, text, [boundUserId ?? null, sender!]), chatGuid)) {
+                    const offeredLink = link
+                    dockDraftOfferCurrent = async () => {
+                        const activeLink = await draftDeps.store.getLinkByChat(chatGuid)
+                        return activeLink?.link_ref === offeredLink.link_ref && await current(offeredLink.user_id)
+                    }
+                }
+            }
+            if (quoteCommand && link && direct && message.id && await current(link.user_id)) {
+                const target = message.content.target
+                const brief = target?.content?.type === 'text' ? target.content.text?.trim() : undefined
+                if (target?.direction === 'inbound' && target.id && target.id.length <= 512 && brief && isTinkerDraftBrief(brief)) {
+                    const receipt = tinkerOfferReceipt(link, target.id, brief, [boundUserId ?? null, sender!])
+                    const { data, error } = await createServerClient().from('spectrum_inbound_dedupe')
+                        .select('received_at').eq('message_id', receipt).eq('chat_guid', chatGuid).maybeSingle()
+                    const age = Date.now() - Date.parse(data?.received_at ?? '')
+                    if (!error && age >= 0 && age < 30 * 60_000) {
+                        await handleDockInbound(draftDeps, chatGuid, text, {
+                            messageId: message.id, current, send: originalSend, quoted: { messageId: target.id, brief, linkRef: link.link_ref },
+                        })
+                        return
+                    }
+                }
+            }
+            if (quoteCommand) {
+                if (await current(link?.user_id)) await originalSend('I couldn’t verify that original draft in this Dock pairing. Nothing was shared.').catch(() => {})
+                else if (!direct) await originalSend('Use your private Dinghy chat to make a Dock draft.').catch(() => {})
+                return
+            }
+            if (!draftInbound && explicitTinkerDraft(text, link?.chief_name ?? 'Chief')) {
+                if (!direct || await current(link?.user_id)) await originalSend('Use a new text in your private Dinghy chat to make a Dock draft.').catch(() => {})
+                return
+            }
+            if (await handleDockInbound(draftDeps, chatGuid, text, draftInbound)) return
+        } catch (err) {
+            if (quoteCommand || explicitTinkerDraft(text, link?.chief_name ?? 'Chief') ||
+                (text.startsWith('@') && isTinkerDraftBrief(text.replace(/^@\S+\s+/, '')))) {
+                // Do not fall through to a billable Chief run or model after a draft attempt.
+                if (await current(link?.user_id).catch(() => false)) await originalSend('I couldn’t confirm that Dock draft. Check Dock before retrying. No build was requested.').catch(() => {})
+                return
+            }
             logErr('dock inbound failed', err)
-            return false
-        })
-        if (dockHandled) return
+        }
     }
 
     // A progress check must not displace the conversation or look like a completed answer in history.
@@ -1319,6 +1381,9 @@ export async function handleSpectrumMessage(space: InboundSpace, message: Inboun
             answerDelivered = await sendThreaded(space, chatGuid, message, plainReply)
         } else {
             answerDelivered = await sendText(space, chatGuid, 'reply', plainReply)
+        }
+        if (answerDelivered && await dockDraftOfferCurrent?.().catch(() => false)) {
+            await originalSend('Want to make this a private draft in Dock? Reply “Dock” to your original request within 30 minutes. Nothing has been shared yet.').catch(() => {})
         }
         await onStage('reply_attempted', answerDelivered ? 'delivered' : 'not_confirmed')
         await settleWorkingTapback(message, eyes, text)

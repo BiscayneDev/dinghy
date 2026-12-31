@@ -322,7 +322,7 @@ describe('Dock -> Dinghy approval requests and replies', () => {
     })
 
     it('money: the Dock client exposes no spend or payout call', () => {
-        expect(Object.keys(dockApi).sort()).toEqual(['decideApproval', 'pair', 'submitRun', 'unlink'])
+        expect(Object.keys(dockApi).sort()).toEqual(['decideApproval', 'pair', 'stageTinkerDraft', 'submitRun', 'unlink'])
     })
 })
 
