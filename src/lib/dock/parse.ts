@@ -91,3 +91,26 @@ export function matchChiefMention(text: string, chiefName: string): { body: stri
         .trim()
     return { body }
 }
+
+/** Narrow first-draft phrasing, not a generic write/run command. Preserve original casing and spacing. */
+export function isTinkerDraftBrief(text: string): boolean {
+    if (text.length < 5 || text.length > 1400 || /[\x00-\x1f]|--- Attached:/.test(text)) return false
+    if (/\b(?:deploy|publish|production|github|gitlab|repo(?:sitory)?|commit|pull request|merge|push|secrets?|tokens?|passwords?|credentials?|api keys?|send to|email to|don't|don’t|do not|not in Dock|no Dock|just brainstorm|text only|in chat)\b/i.test(text)) return false
+    const draft = text.match(/^(?:please +)?(?:spin up|design|mock up|sketch(?: out)?|prototype|build|create|make) +(?!it\b)(?:(?:me|us) +)?(.+)$/i)?.[1]
+    if (!draft) return false
+    if (/^(?:a|an|one) +(?:(?:product|visual|business) +)?(?:idea|concept) +for +[\p{L}\p{N}]/iu.test(draft)) {
+        return !/\b(?:email|report|strategy|plan|brief|advice|research)\b/i.test(draft)
+    }
+    const head = draft.split(/ +(?:for|with|using|to|that|of|from) +|[.,!?:;]/i, 1)[0]
+    return /\b(?:landing pages?|websites?|trackers?|dashboards?|calculators?|prototypes?|mockups?|games?|interactive tools?)\b/i.test(head)
+        && !/\b(?:idea|plan|strategy|brief|email|report|advice|list|copy|task|research)\b/i.test(head)
+}
+
+export function explicitTinkerDraft(text: string, chiefName: string): string | null {
+    const name = escapeRe(chiefName.trim())
+    const prefix = new RegExp('^(?:@(?:Chief' + (name ? '|' + name : '') + ')\\s+|In Dock[, :] +)', 'i')
+    const match = prefix.exec(text)
+    if (!match) return null
+    const brief = text.slice(match[0].length).trim()
+    return isTinkerDraftBrief(brief) ? brief : null
+}

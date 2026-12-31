@@ -4,7 +4,7 @@
  * whole flow against an in-memory store.
  *
  * Money: Dinghy never starts a money action. Dock creates approvals and Dinghy relays them. The only
- * writes Dinghy makes toward Dock are chat runs, pairing, unlink, and yes/no decisions on an approval
+ * writes Dinghy makes toward Dock are chat runs, private Tinker drafts, pairing, unlink, and yes/no decisions on an approval
  * that Dock already created.
  */
 
@@ -12,7 +12,7 @@ import { createHash, randomBytes } from 'crypto'
 import { decryptTokenFromDb, encryptTokenForDb } from '@/lib/crypto'
 import { dockApi, type DockResult } from './client'
 import { dueQueueHeads, planReply, queueBackoffMs, replayCheck, type ApprovalView } from './logic'
-import { matchChiefMention, parsePairCommand, parseReply } from './parse'
+import { explicitTinkerDraft, isTinkerDraftBrief, matchChiefMention, parsePairCommand, parseReply } from './parse'
 import type { DockApprovalRow, DockLinkRow, DockQueueRow, DockStore } from './store'
 
 export const DEFAULT_DOCK_BASE_URL = 'https://dock-harness.vercel.app'
@@ -189,7 +189,16 @@ export async function unlinkChat(deps: DockDeps, chatGuid: string): Promise<stri
  * Handles one inbound message for the connector. Returns true when the message was a connector message
  * (answered here), false when it must take today's Dinghy path.
  */
-export async function handleDockInbound(deps: DockDeps, chatGuid: string, text: string): Promise<boolean> {
+export interface DockDraftInbound {
+    messageId?: string
+    /** Revalidate the authenticated, current, direct chat at both API and delivery boundaries. */
+    current: (linkedUserId?: string | null) => Promise<boolean>
+    send: (text: string) => Promise<unknown>
+    /** Only the trusted spectrum boundary can supply a verified own-message quote. */
+    quoted?: { messageId: string; brief: string; linkRef: string }
+}
+
+export async function handleDockInbound(deps: DockDeps, chatGuid: string, text: string, draft?: DockDraftInbound): Promise<boolean> {
     const cmd = parsePairCommand(text)
     if (cmd?.kind === 'pair') {
         await deps.send(chatGuid, await pairChat(deps, chatGuid, cmd.code))
@@ -204,10 +213,29 @@ export async function handleDockInbound(deps: DockDeps, chatGuid: string, text: 
 
     const hasAt = text.includes('@')
     const intent = parseReply(text)
-    if (!hasAt && !intent) return false
+    if (!hasAt && !intent && !draft?.quoted && !/^In Dock[, :] +/i.test(text)) return false
 
     const link = await deps.store.getLinkByChat(chatGuid)
-    if (!link) return false
+    if (!link) {
+        if (!explicitTinkerDraft(text, 'Chief') && !draft?.quoted) return false
+        if (draft && await draft.current().catch(() => false)) {
+            await draft.send('Dock is not linked in this chat. Nothing was shared.').catch(() => {})
+        }
+        return true
+    }
+
+    if (draft?.quoted && draft.quoted.linkRef !== link.link_ref) return true
+    const brief = (draft?.quoted && /^(?:Dock|Open in Dock)[.!]?$/i.test(text.trim()) ? draft.quoted.brief : null) ?? explicitTinkerDraft(text, link.chief_name)
+    if (brief && isTinkerDraftBrief(brief)) {
+        // This route is terminal. No ordinary Chief run/LLM fallback even if verification,
+        // transport, pairing or delivery fails. Quoted targets are already validated at ingress.
+        if (draft) await stageTinkerDraft(deps, link, chatGuid, brief, draft).catch(async () => {
+            if (await draft.current(link.user_id).catch(() => false) && await samePair(deps, link, chatGuid)) {
+                await draft.send('I couldn’t confirm the draft in Dock. Check Dock before sending it again; no build was requested.').catch(() => {})
+            }
+        })
+        return true
+    }
 
     if (hasAt) {
         const mention = matchChiefMention(text, link.chief_name)
@@ -250,6 +278,42 @@ async function samePair(deps: DockDeps, original: DockLinkRow, chat: string): Pr
 }
 
 const RUN_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+async function stageTinkerDraft(deps: DockDeps, link: DockLinkRow, chat: string, brief: string, inbound: DockDraftInbound) {
+    const original = { ...link }
+    const valid = async () => await inbound.current(original.user_id) && await samePair(deps, original, chat)
+    if (!await valid()) return
+    const id = inbound.quoted?.messageId ?? inbound.messageId
+    if (!id || id.length > 512 || original.dock_base_url !== DEFAULT_DOCK_BASE_URL || deps.baseUrl !== DEFAULT_DOCK_BASE_URL) {
+        await inbound.send('I couldn’t verify this Dock draft request. Nothing was submitted.').catch(() => {})
+        return
+    }
+    // Retries of the same owner message and pairing reuse exactly the same opaque request ID.
+    // No raw provider ID, account address, chat, token or brief is included in the client ID.
+    const clientId = sha256Hex(JSON.stringify(['tinker-draft-v1', original.link_ref, original.workspace_ref, chat, id]))
+    const token = decryptTokenFromDb(original.token_ciphertext)
+    if (!await valid()) return
+    const res = await dockApi.stageTinkerDraft(original.dock_base_url, token, brief, clientId, deps.fetchImpl)
+    if (!await valid()) {
+        if (await inbound.current(original.user_id).catch(() => false)) {
+            await inbound.send('I couldn’t verify the current Dock pairing after the draft request. Check Dock directly; no build was requested.').catch(() => {})
+        }
+        return
+    }
+    if (!res.ok || (res.status !== 200 && res.status !== 201) || !res.data
+        || typeof res.data !== 'object' || Array.isArray(res.data)
+        || Object.keys(res.data).sort().join(',') !== 'conversation_id,status'
+        || res.data.status !== 'draft' || typeof res.data.conversation_id !== 'string' || !RUN_UUID.test(res.data.conversation_id)) {
+        await inbound.send('I couldn’t confirm the draft in Dock. Check Dock before sending it again; no build was requested.').catch(() => {})
+        return
+    }
+    await inbound.send('I saved a draft in Dock. Open it to review and build when you’re ready. Nothing has been built yet.\n'
+        + DEFAULT_DOCK_BASE_URL + '/assistant?id=' + res.data.conversation_id.toLowerCase() + '&draft=dinghy').catch(() => {})
+}
+
+export function tinkerOfferReceipt(link: DockLinkRow, id: string, brief: string, identity: readonly [string | null, string]) {
+    return 'tinker-offer-v1:' + sha256Hex(JSON.stringify([link.chat_guid, link.user_id, link.link_ref, link.workspace_ref, ...identity, id, brief]))
+}
+
 const acceptedUnlinked = 'Dock accepted the request, but the pairing could not be confirmed. Check Dock directly.'
 
 export async function submitChiefRun(

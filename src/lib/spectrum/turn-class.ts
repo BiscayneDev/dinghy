@@ -27,9 +27,21 @@ const CREATE = /\b(build|create|make|generate|design|code|write)\b[^.?!]*\b(page
 // normal tier, not novel code generation. Only an UNMATCHED build-ask is `create`.
 const KNOWN_COMP = /\b(weather|forecast|score|game|match|movie|film|book|show|stay|hotel|hostel|airbnb|route|direction|itinerary|trip|travel plan|briefing|news|gallery|photo|checklist|to-?do|comparison|versus|pros and cons|map)\b/i
 
+// A first draft, not a deployment. This is deliberately narrower than CREATE:
+// existing research, itinerary, generated UI and integration requests stay on
+// their current paths. The same predicate controls the draft-only tool lane.
+export function founderDraftTurn(text: string): boolean {
+    const request = text.trim().replace(/^(?:hey[ ,]+)?dinghy[ ,]+/i, '').replace(/^(?:please\s+)?(?:(?:can|could|would) you\s+)?(?:please\s+)?/i, '')
+    if (/\b(?:don't|do not|never mind|cancel|instead of|publish|deploy|share|send to|dispatch|chief|crew|dock|github|research|look up|current data|live data|from my|using my|connect|integration)\b/i.test(request)) return false
+    if (!/^(?:spin up|build|make|create|design|draft|prototype|put together)\s+(?:(?:me|us)\s+)?/i.test(request)) return false
+    const object = request.replace(/^(?:spin up|build|make|create|design|draft|prototype|put together)\s+(?:(?:me|us)\s+)?/i, '')
+    return /^(?:(?:a|an|the|new|first|quick|simple|internal|product|business|startup)\s+)*(?:idea|concept|landing page(?: design)?|(?:gtm|go[- ]to[- ]market) tracker|internal tracker)\b/i.test(object)
+}
+
 /** Deterministic first guess for a user turn. The router can still disagree. */
 export function classifyUserTurn(text: string): TaskClass {
     const t = text.trim()
+    if (founderDraftTurn(t)) return 'create'
     if (CREATE.test(t) && !KNOWN_COMP.test(t)) return 'create'
     if (RESEARCH.test(t) || t.length > 400) return 'research'
     if (LOOKUP.test(t) || /\?\s*$/.test(t)) return 'lookup'

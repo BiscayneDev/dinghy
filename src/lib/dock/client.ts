@@ -91,6 +91,10 @@ export const dockApi = {
             token,
             f
         ),
+    // Only an owner-visible private draft; no agent run, inference or spending.
+    stageTinkerDraft: (baseUrl: string, token: string, message: string, clientMessageId: string, f?: typeof fetch) =>
+        dockRequest<{ conversation_id: string; status: string }>(
+            baseUrl, '/api/connector/tinker-drafts', { message, client_message_id: clientMessageId }, token, f),
     decideApproval: (
         baseUrl: string,
         token: string,
